@@ -22,7 +22,7 @@ type PendingAction =
   | { kind: "open-recent"; path: string }
   | { kind: "quit" };
 
-const host = window.excaliHost;
+const host = window.drawiumHost;
 
 function baseName(filePath: string | null): string {
   if (!filePath) {
@@ -58,8 +58,10 @@ function App() {
   const currentPathRef = useRef<string | null>(null);
   const currentHashRef = useRef<string | null>(null);
   const savedVersionRef = useRef<number>(0);
+  const latestVersionRef = useRef<number>(0);
   const recoveryVersionRef = useRef<number>(0);
   const dirtyRef = useRef<boolean>(false);
+  const pointerDownRef = useRef<boolean>(false);
   const themeRef = useRef<"light" | "dark">("dark");
   const recoveryTimerRef = useRef<number | null>(null);
   const idleHandleRef = useRef<number | null>(null);
@@ -72,14 +74,14 @@ function App() {
   const [maximized, setMaximized] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
-  const [recoveryPrompt, setRecoveryPrompt] = useState<ExcaliRecovery | null>(null);
+  const [recoveryPrompt, setRecoveryPrompt] = useState<DrawiumRecovery | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [initialScene, setInitialScene] = useState<ReturnType<typeof restore> | null>(null);
   const [initialLibrary, setInitialLibrary] = useState<LibraryItems | undefined>(undefined);
 
   const syncTitle = useCallback(() => {
     const name = baseName(currentPathRef.current);
-    const fullTitle = `${name}${dirtyRef.current ? " •" : ""} — Excali`;
+    const fullTitle = `${name}${dirtyRef.current ? " •" : ""} — Drawium`;
     if (document.title !== fullTitle) {
       document.title = fullTitle;
       host.setTitle(fullTitle);
@@ -127,8 +129,11 @@ function App() {
   }, []);
 
   const flushRecoveryNow = useCallback(async () => {
-    const version = getSceneVersion(elementsRef.current);
-    if (version === recoveryVersionRef.current || !dirtyRef.current) {
+    if (pointerDownRef.current || !dirtyRef.current) {
+      return;
+    }
+    const version = latestVersionRef.current;
+    if (version === recoveryVersionRef.current) {
       return;
     }
     const appState = appStateRef.current;
@@ -154,27 +159,30 @@ function App() {
     cancelRecoveryTimer();
     recoveryTimerRef.current = window.setTimeout(() => {
       recoveryTimerRef.current = null;
+      if (pointerDownRef.current) {
+        scheduleRecovery();
+        return;
+      }
       if ("requestIdleCallback" in window) {
-        idleHandleRef.current = window.requestIdleCallback(
-          () => {
-            idleHandleRef.current = null;
-            void flushRecoveryNow();
-          },
-          { timeout: 1000 },
-        );
+        // Wait for genuine idle time so large image-heavy boards never stutter mid-interaction.
+        idleHandleRef.current = window.requestIdleCallback(() => {
+          idleHandleRef.current = null;
+          void flushRecoveryNow();
+        });
       } else {
         void flushRecoveryNow();
       }
-    }, 1500);
+    }, 2000);
   }, [cancelRecoveryTimer, flushRecoveryNow]);
 
   const applyLoadedDoc = useCallback(
-    (doc: ExcaliDoc) => {
+    (doc: DrawiumDoc) => {
       const restored = parseSceneJson(doc.content);
       currentPathRef.current = doc.path;
       currentHashRef.current = doc.hash;
       const version = getSceneVersion(restored.elements);
       savedVersionRef.current = version;
+      latestVersionRef.current = version;
       recoveryVersionRef.current = version;
       dirtyRef.current = false;
       elementsRef.current = restored.elements as readonly OrderedExcalidrawElement[];
@@ -205,6 +213,7 @@ function App() {
     currentPathRef.current = null;
     currentHashRef.current = null;
     savedVersionRef.current = 0;
+    latestVersionRef.current = 0;
     recoveryVersionRef.current = 0;
     dirtyRef.current = false;
     elementsRef.current = [];
@@ -247,7 +256,7 @@ function App() {
           currentHashRef.current = res.meta.hash;
           savedVersionRef.current = targetVersion;
           recoveryVersionRef.current = targetVersion;
-          dirtyRef.current = getSceneVersion(elementsRef.current) !== targetVersion;
+          dirtyRef.current = latestVersionRef.current !== targetVersion;
           if (res.recent) {
             setRecent(res.recent);
           }
@@ -272,7 +281,7 @@ function App() {
         currentHashRef.current = res.meta.hash;
         savedVersionRef.current = targetVersion;
         recoveryVersionRef.current = targetVersion;
-        dirtyRef.current = getSceneVersion(elementsRef.current) !== targetVersion;
+        dirtyRef.current = latestVersionRef.current !== targetVersion;
         if (res.recent) {
           setRecent(res.recent);
         }
@@ -464,20 +473,31 @@ function App() {
         requestAction({ kind: "new" });
       }
     };
+    const onPointerDown = () => {
+      pointerDownRef.current = true;
+    };
+    const onPointerUp = () => {
+      pointerDownRef.current = false;
+    };
     window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerUp, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerUp, true);
     };
   }, [requestAction, saveDocumentFlow]);
 
-  // Hot-path change callback: zero React setState!
+  // Hot-path change callback: zero React setState, O(1) skip on pure pan/zoom/selection.
   const handleChange = useCallback(
     (
       elements: readonly OrderedExcalidrawElement[],
       appState: AppState,
       files: BinaryFiles,
     ) => {
-      elementsRef.current = elements;
       appStateRef.current = appState;
       filesRef.current = files;
 
@@ -486,7 +506,13 @@ function App() {
         syncTheme(theme);
       }
 
+      if (elements === elementsRef.current) {
+        return;
+      }
+      elementsRef.current = elements;
+
       const version = getSceneVersion(elements);
+      latestVersionRef.current = version;
       const isDirty = version !== savedVersionRef.current;
       if (isDirty !== dirtyRef.current) {
         dirtyRef.current = isDirty;
@@ -563,17 +589,17 @@ function App() {
   }, []);
 
   return (
-    <div ref={rootRef} className="excali-root" data-shell-theme="dark">
+    <div ref={rootRef} className="drawium-root" data-shell-theme="dark">
       <header
-        className="excali-titlebar"
+        className="drawium-titlebar"
         onDoubleClick={(event) => {
-          if (!(event.target as HTMLElement).closest(".excali-tb-controls")) {
+          if (!(event.target as HTMLElement).closest(".drawium-tb-controls")) {
             host.toggleMaximize();
           }
         }}
       >
-        <div className="excali-tb-left">
-          <span className="excali-brand-badge" aria-hidden="true">
+        <div className="drawium-tb-left">
+          <span className="drawium-brand-badge" aria-hidden="true">
             <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
               <path
                 d="M3 13L5.2 7.5L11.5 2L14 4.5L8.5 10.8L3 13Z"
@@ -583,23 +609,23 @@ function App() {
               />
             </svg>
           </span>
-          <span className="excali-brand-name">Excali</span>
+          <span className="drawium-brand-name">Drawium</span>
         </div>
 
-        <div className="excali-tb-center">
-          <span ref={titleNameRef} className="excali-doc-name">
+        <div className="drawium-tb-center">
+          <span ref={titleNameRef} className="drawium-doc-name">
             {baseName(currentPathRef.current)}
           </span>
           <span
             ref={dirtyDotRef}
-            className="excali-dirty-dot"
+            className="drawium-dirty-dot"
             title="Unsaved changes"
           />
         </div>
 
-        <div className="excali-tb-controls">
+        <div className="drawium-tb-controls">
           <button
-            className="excali-win-btn"
+            className="drawium-win-btn"
             aria-label="Minimize"
             title="Minimize"
             onClick={() => host.minimize()}
@@ -609,7 +635,7 @@ function App() {
             </svg>
           </button>
           <button
-            className="excali-win-btn"
+            className="drawium-win-btn"
             aria-label={maximized ? "Restore" : "Maximize"}
             title={maximized ? "Restore" : "Maximize"}
             onClick={() => host.toggleMaximize()}
@@ -626,7 +652,7 @@ function App() {
             )}
           </button>
           <button
-            className="excali-win-btn close"
+            className="drawium-win-btn close"
             aria-label="Close"
             title="Close"
             onClick={() => host.requestClose()}
@@ -638,9 +664,9 @@ function App() {
         </div>
       </header>
 
-      <main className="excali-canvas-host">
+      <main className="drawium-canvas-host">
         {!ready ? (
-          <div className="excali-loading">Loading Excali…</div>
+          <div className="drawium-loading">Loading Drawium…</div>
         ) : (
           <Excalidraw
             excalidrawAPI={(api) => {
@@ -706,7 +732,7 @@ function App() {
       </main>
 
       {recoveryPrompt && (
-        <div className="excali-banner">
+        <div className="drawium-banner">
           <span>
             Unsaved drawing recovered
             {recoveryPrompt.sourcePath ? ` (${baseName(recoveryPrompt.sourcePath)})` : ""}.
@@ -719,7 +745,7 @@ function App() {
       )}
 
       {pendingAction && (
-        <div className="excali-banner">
+        <div className="drawium-banner">
           <span>This drawing has unsaved changes.</span>
           <button onClick={() => setPendingAction(null)}>Cancel</button>
           <button
@@ -735,7 +761,7 @@ function App() {
         </div>
       )}
 
-      {toast && <div className="excali-toast">{toast}</div>}
+      {toast && <div className="drawium-toast">{toast}</div>}
     </div>
   );
 }

@@ -1,12 +1,13 @@
 {
-  "name": "excali-app",
-  "version": "0.1.0",
+  "name": "drawium",
+  "version": "0.0.1",
   "private": true,
   "type": "module",
   "main": "build/electron/main.cjs",
   "description": "Fast, offline Excalidraw desktop app powered by Electron, Wayland GPU, and a custom GNOME-matched titlebar",
   "scripts": {
     "build": "bun run scripts/build.ts",
+    "package": "bun run scripts/package.ts",
     "start": "electron build/electron/main.cjs",
     "dev": "bun run scripts/build.ts && electron build/electron/main.cjs",
     "test": "bun test",

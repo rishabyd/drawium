@@ -10,15 +10,18 @@ import {
   normalizeSavePath,
   pushRecentFile,
   readDocument,
+  readDocumentAsync,
   saveDocument,
+  saveDocumentAsync,
   saveRecovery,
+  saveRecoveryAsync,
   xdgPaths,
 } from "../electron/fs";
 
 const FIXTURE = readFileSync(join(import.meta.dir, "..", "fixtures", "scene.excalidraw"), "utf8");
 
 function withTempDir(fn: (dir: string) => void): void {
-  const dir = mkdtempSync(join(tmpdir(), "excali-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "drawium-test-"));
   try {
     fn(dir);
   } finally {
@@ -26,7 +29,7 @@ function withTempDir(fn: (dir: string) => void): void {
   }
 }
 
-describe("excali local file storage", () => {
+describe("drawium local file storage", () => {
   test("preserves full .excalidraw JSON payload verbatim across save/open", () => {
     withTempDir((dir) => {
       const input = join(dir, "input.excalidraw");
@@ -92,5 +95,32 @@ describe("excali local file storage", () => {
       expect(() => saveDocument(file, "{broken")).toThrow();
       expect(() => saveDocument(file, JSON.stringify({ type: "other", version: 2, elements: [] }))).toThrow();
     });
+  });
+
+  test("async open, save, conflict check, and recovery work cleanly", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "drawium-async-test-"));
+    try {
+      const paths = xdgPaths({
+        HOME: dir,
+        XDG_CONFIG_HOME: join(dir, "cfg"),
+        XDG_STATE_HOME: join(dir, "state"),
+        XDG_DATA_HOME: join(dir, "data"),
+      });
+      const file = join(dir, "async.excalidraw");
+      const meta = await saveDocumentAsync(file, FIXTURE);
+      const loaded = await readDocumentAsync(meta.path);
+      expect(loaded.hash).toBe(meta.hash);
+      expect(JSON.parse(loaded.content)).toEqual(JSON.parse(FIXTURE));
+
+      const modified = JSON.parse(FIXTURE);
+      modified.appState.viewBackgroundColor = "#121212";
+      writeFileSync(file, `${JSON.stringify(modified, null, 2)}\n`, "utf8");
+      await expect(saveDocumentAsync(file, FIXTURE, meta.hash, false)).rejects.toThrow(ConflictError);
+
+      await saveRecoveryAsync(paths, FIXTURE, file);
+      expect(loadRecovery(paths)?.sourcePath).toBe(file);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

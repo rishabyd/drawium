@@ -1,4 +1,4 @@
-interface ExcaliDoc {
+interface DrawiumDoc {
   path: string;
   name: string;
   content: string;
@@ -6,38 +6,38 @@ interface ExcaliDoc {
   size: number;
 }
 
-interface ExcaliRecovery {
+interface DrawiumRecovery {
   content: string;
   sourcePath: string | null;
   savedAt: number;
 }
 
-interface ExcaliSaveMeta {
+interface DrawiumSaveMeta {
   path: string;
   name: string;
   hash: string;
   size: number;
 }
 
-interface ExcaliInitResult {
-  doc: ExcaliDoc | null;
+interface DrawiumInitResult {
+  doc: DrawiumDoc | null;
   openError: string | null;
-  recovery: ExcaliRecovery | null;
+  recovery: DrawiumRecovery | null;
   recent: string[];
   library: string | null;
 }
 
-interface ExcaliHost {
-  init(): Promise<ExcaliInitResult>;
+interface DrawiumHost {
+  init(): Promise<DrawiumInitResult>;
   openPath(
     filePath: string,
-  ): Promise<{ ok: boolean; doc?: ExcaliDoc; recent?: string[]; error?: string }>;
+  ): Promise<{ ok: boolean; doc?: DrawiumDoc; recent?: string[]; error?: string }>;
   openDialog(
     currentPath: string | null,
   ): Promise<{
     ok: boolean;
     cancelled?: boolean;
-    doc?: ExcaliDoc;
+    doc?: DrawiumDoc;
     recent?: string[];
     error?: string;
   }>;
@@ -47,7 +47,7 @@ interface ExcaliHost {
     expectedHash: string | null;
   }): Promise<{
     ok: boolean;
-    meta?: ExcaliSaveMeta;
+    meta?: DrawiumSaveMeta;
     recent?: string[];
     error?: string;
     conflict?: boolean;
@@ -58,7 +58,7 @@ interface ExcaliHost {
   }): Promise<{
     ok: boolean;
     cancelled?: boolean;
-    meta?: ExcaliSaveMeta;
+    meta?: DrawiumSaveMeta;
     recent?: string[];
     error?: string;
     conflict?: boolean;
@@ -81,6 +81,6 @@ interface ExcaliHost {
 }
 
 interface Window {
-  excaliHost: ExcaliHost;
+  drawiumHost: DrawiumHost;
   EXCALIDRAW_ASSET_PATH?: string;
 }

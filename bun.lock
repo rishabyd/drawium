@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "excali-app",
+      "name": "drawium",
       "dependencies": {
         "@excalidraw/excalidraw": "^0.18.0",
         "react": "^19.0.0",

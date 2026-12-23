@@ -25,9 +25,10 @@ const webResult = await Bun.build({
   target: "browser",
   format: "esm",
   minify: true,
-  splitting: false,
+  splitting: true,
   naming: {
     entry: "app.js",
+    chunk: "chunks/[name]-[hash].js",
     asset: "assets/[name]-[hash].[ext]",
   },
   define: {
@@ -43,7 +44,10 @@ if (!webResult.success) {
   process.exit(1);
 }
 
-const excalidrawCss = readFileSync(join(excalidrawProdDir, "index.css"), "utf8");
+const excalidrawCss = readFileSync(join(excalidrawProdDir, "index.css"), "utf8")
+  .replaceAll('url("./fonts/', 'url("/assets/fonts/')
+  .replaceAll("url('./fonts/", "url('/assets/fonts/")
+  .replaceAll("url(./fonts/", "url(/assets/fonts/");
 const shellCss = readFileSync(join(webDir, "app.css"), "utf8");
 writeFileSync(join(buildWebDir, "app.css"), `${excalidrawCss}\n${shellCss}\n`, "utf8");
 cpSync(join(webDir, "index.html"), join(buildWebDir, "index.html"));
@@ -64,6 +68,7 @@ const mainResult = await Bun.build({
   outdir: buildElectronDir,
   target: "node",
   format: "cjs",
+  minify: true,
   external: ["electron"],
   naming: "main.cjs",
 });
@@ -79,6 +84,7 @@ const preloadResult = await Bun.build({
   outdir: buildElectronDir,
   target: "node",
   format: "cjs",
+  minify: true,
   external: ["electron"],
   naming: "preload.cjs",
 });

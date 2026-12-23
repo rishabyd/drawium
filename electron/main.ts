@@ -1,6 +1,7 @@
 import { BrowserWindow, app, dialog, ipcMain, protocol } from "electron";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, extname, join, normalize, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
 import {
   ConflictError,
   clearRecovery,
@@ -10,17 +11,17 @@ import {
   loadRecovery,
   normalizeSavePath,
   pushRecentFile,
-  readDocument,
-  saveDocument,
-  saveLibrary,
-  saveRecovery,
+  readDocumentAsync,
+  saveDocumentAsync,
+  saveLibraryAsync,
+  saveRecoveryAsync,
   xdgPaths,
 } from "./fs";
 
 // Register privileged offline protocol before app is ready.
 protocol.registerSchemesAsPrivileged([
   {
-    scheme: "excali",
+    scheme: "drawium",
     privileges: {
       standard: true,
       secure: true,
@@ -34,6 +35,14 @@ protocol.registerSchemesAsPrivileged([
 // GPU acceleration & native Wayland on GNOME.
 if (process.env.WAYLAND_DISPLAY || process.env.WAYLAND_SOCKET) {
   app.commandLine.appendSwitch("ozone-platform", "wayland");
+  const existingFeatures = app.commandLine.getSwitchValue("enable-features");
+  const feature = "WaylandUnscaledTouchpadScrolling";
+  if (!existingFeatures.split(",").includes(feature)) {
+    app.commandLine.appendSwitch(
+      "enable-features",
+      existingFeatures ? `${existingFeatures},${feature}` : feature,
+    );
+  }
 }
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
@@ -102,14 +111,27 @@ function formatError(err: unknown): { error: string; conflict?: boolean } {
 }
 
 function registerProtocol(): void {
-  protocol.handle("excali", (request) => {
+  const webRootPrefix = webRoot.endsWith(sep) ? webRoot : `${webRoot}${sep}`;
+  protocol.handle("drawium", async (request) => {
     const url = new URL(request.url);
     const reqPath = url.pathname === "/" ? "/index.html" : decodeURIComponent(url.pathname);
     const safeRel = normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, "");
     const target = resolve(webRoot, `.${safeRel.startsWith("/") ? safeRel : `/${safeRel}`}`);
 
-    if (!target.startsWith(webRoot) || !existsSync(target) || !statSync(target).isFile()) {
-      console.error(`[excali-proto] 404 ${request.url} -> ${target}`);
+    if (!target.startsWith(webRootPrefix)) {
+      console.error(`[drawium-proto] 404 ${request.url} -> ${target}`);
+      return new Response("Not found", { status: 404 });
+    }
+
+    let st;
+    try {
+      st = await stat(target);
+    } catch {
+      console.error(`[drawium-proto] 404 ${request.url} -> ${target}`);
+      return new Response("Not found", { status: 404 });
+    }
+    if (!st.isFile()) {
+      console.error(`[drawium-proto] 404 ${request.url} -> ${target}`);
       return new Response("Not found", { status: 404 });
     }
 
@@ -123,9 +145,9 @@ function registerProtocol(): void {
     };
     if (ext === ".html") {
       headers["Content-Security-Policy"] =
-        "default-src 'self' excali:; script-src 'self' excali: 'unsafe-inline' blob:; style-src 'self' excali: 'unsafe-inline'; img-src 'self' excali: data: blob:; font-src 'self' excali: data:; worker-src 'self' excali: blob:; connect-src 'self' excali: blob: data:; frame-ancestors 'none';";
+        "default-src 'self' drawium:; script-src 'self' drawium: 'unsafe-inline' blob:; style-src 'self' drawium: 'unsafe-inline'; img-src 'self' drawium: data: blob:; font-src 'self' drawium: data:; worker-src 'self' drawium: blob:; connect-src 'self' drawium: blob: data:; frame-ancestors 'none';";
     }
-    const buf = readFileSync(target);
+    const buf = await readFile(target);
     return new Response(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), {
       status: 200,
       headers,
@@ -134,12 +156,12 @@ function registerProtocol(): void {
 }
 
 function registerIpc(): void {
-  ipcMain.handle("excali:init", () => {
+  ipcMain.handle("drawium:init", async () => {
     let doc = null;
     let openError: string | null = null;
     if (initialCliPath) {
       try {
-        doc = readDocument(initialCliPath);
+        doc = await readDocumentAsync(initialCliPath);
         pushRecentFile(paths, doc.path);
       } catch (err) {
         openError = `Open failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -154,9 +176,9 @@ function registerIpc(): void {
     };
   });
 
-  ipcMain.handle("excali:open-path", (_event, filePath: string) => {
+  ipcMain.handle("drawium:open-path", async (_event, filePath: string) => {
     try {
-      const doc = readDocument(filePath);
+      const doc = await readDocumentAsync(filePath);
       const recent = pushRecentFile(paths, doc.path);
       return { ok: true, doc, recent };
     } catch (err) {
@@ -164,7 +186,7 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle("excali:dialog-open", async (_event, currentPath: string | null) => {
+  ipcMain.handle("drawium:dialog-open", async (_event, currentPath: string | null) => {
     const startDir =
       currentPath && existsSync(dirname(currentPath)) ? dirname(currentPath) : homeDir;
     const result = mainWindow
@@ -190,7 +212,7 @@ function registerIpc(): void {
       return { ok: true, cancelled: true };
     }
     try {
-      const doc = readDocument(result.filePaths[0]);
+      const doc = await readDocumentAsync(result.filePaths[0]);
       const recent = pushRecentFile(paths, doc.path);
       return { ok: true, cancelled: false, doc, recent };
     } catch (err) {
@@ -199,10 +221,15 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(
-    "excali:save",
-    (_event, payload: { path: string; content: string; expectedHash: string | null }) => {
+    "drawium:save",
+    async (_event, payload: { path: string; content: string; expectedHash: string | null }) => {
       try {
-        const meta = saveDocument(payload.path, payload.content, payload.expectedHash, false);
+        const meta = await saveDocumentAsync(
+          payload.path,
+          payload.content,
+          payload.expectedHash,
+          false,
+        );
         const recent = pushRecentFile(paths, meta.path);
         clearRecovery(paths);
         return { ok: true, meta, recent };
@@ -213,7 +240,7 @@ function registerIpc(): void {
   );
 
   ipcMain.handle(
-    "excali:dialog-save",
+    "drawium:dialog-save",
     async (_event, payload: { suggestedPath: string | null; content: string }) => {
       const defaultPath =
         payload.suggestedPath && isExcalidrawPath(payload.suggestedPath)
@@ -249,7 +276,7 @@ function registerIpc(): void {
             error: "Choose the existing .excalidraw filename explicitly to replace it.",
           };
         }
-        const meta = saveDocument(normalized, payload.content, null, true);
+        const meta = await saveDocumentAsync(normalized, payload.content, null, true);
         const recent = pushRecentFile(paths, meta.path);
         clearRecovery(paths);
         return { ok: true, cancelled: false, meta, recent };
@@ -260,10 +287,10 @@ function registerIpc(): void {
   );
 
   ipcMain.handle(
-    "excali:recovery-save",
-    (_event, payload: { content: string; sourcePath: string | null }) => {
+    "drawium:recovery-save",
+    async (_event, payload: { content: string; sourcePath: string | null }) => {
       try {
-        saveRecovery(paths, payload.content, payload.sourcePath);
+        await saveRecoveryAsync(paths, payload.content, payload.sourcePath);
         return { ok: true };
       } catch {
         return { ok: false };
@@ -271,33 +298,33 @@ function registerIpc(): void {
     },
   );
 
-  ipcMain.handle("excali:recovery-clear", () => {
+  ipcMain.handle("drawium:recovery-clear", () => {
     clearRecovery(paths);
     return { ok: true };
   });
 
-  ipcMain.handle("excali:library-save", (_event, content: string) => {
+  ipcMain.handle("drawium:library-save", async (_event, content: string) => {
     try {
-      saveLibrary(paths, content);
+      await saveLibraryAsync(paths, content);
       return { ok: true };
     } catch {
       return { ok: false };
     }
   });
 
-  ipcMain.on("excali:set-title", (_event, title: string) => {
+  ipcMain.on("drawium:set-title", (_event, title: string) => {
     mainWindow?.setTitle(title);
   });
 
-  ipcMain.on("excali:set-theme", (_event, theme: "light" | "dark") => {
+  ipcMain.on("drawium:set-theme", (_event, theme: "light" | "dark") => {
     mainWindow?.setBackgroundColor(theme === "dark" ? "#121212" : "#ffffff");
   });
 
-  ipcMain.on("excali:win-minimize", () => {
+  ipcMain.on("drawium:win-minimize", () => {
     mainWindow?.minimize();
   });
 
-  ipcMain.on("excali:win-toggle-maximize", () => {
+  ipcMain.on("drawium:win-toggle-maximize", () => {
     if (!mainWindow) {
       return;
     }
@@ -308,16 +335,16 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.on("excali:win-close", () => {
+  ipcMain.on("drawium:win-close", () => {
     mainWindow?.close();
   });
 
-  ipcMain.on("excali:win-force-quit", () => {
+  ipcMain.on("drawium:win-force-quit", () => {
     allowClose = true;
     mainWindow?.close();
   });
 
-  ipcMain.handle("excali:win-is-maximized", () => {
+  ipcMain.handle("drawium:win-is-maximized", () => {
     return mainWindow?.isMaximized() ?? false;
   });
 }
@@ -331,7 +358,7 @@ function createWindow(): void {
     frame: false,
     show: false,
     backgroundColor: "#121212",
-    title: "Untitled.excalidraw — Excali",
+    title: "Untitled.excalidraw — Drawium",
     autoHideMenuBar: true,
     webPreferences: {
       preload: preloadPath,
@@ -343,13 +370,13 @@ function createWindow(): void {
   });
 
   mainWindow.webContents.on("did-fail-load", (_event, code, description, url) => {
-    console.error(`[excali] did-fail-load (${code}) ${description}: ${url}`);
+    console.error(`[drawium] did-fail-load (${code}) ${description}: ${url}`);
   });
   mainWindow.webContents.on("preload-error", (_event, path, error) => {
-    console.error(`[excali] preload-error in ${path}:`, error);
+    console.error(`[drawium] preload-error in ${path}:`, error);
   });
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
-    console.error("[excali] render-process-gone:", details);
+    console.error("[drawium] render-process-gone:", details);
   });
   mainWindow.webContents.on("console-message", (details) => {
     if (details.level === "error" || details.level === "warning") {
@@ -359,22 +386,22 @@ function createWindow(): void {
 
   mainWindow.once("ready-to-show", () => {
     mainWindow?.show();
-    if (process.env.EXCALI_DEVTOOLS === "1") {
+    if (process.env.DRAWIUM_DEVTOOLS === "1") {
       mainWindow?.webContents.openDevTools({ mode: "detach" });
     }
   });
 
   mainWindow.on("maximize", () => {
-    mainWindow?.webContents.send("excali:maximized", true);
+    mainWindow?.webContents.send("drawium:maximized", true);
   });
   mainWindow.on("unmaximize", () => {
-    mainWindow?.webContents.send("excali:maximized", false);
+    mainWindow?.webContents.send("drawium:maximized", false);
   });
 
   mainWindow.on("close", (event) => {
     if (!allowClose && mainWindow) {
       event.preventDefault();
-      mainWindow.webContents.send("excali:close-requested");
+      mainWindow.webContents.send("drawium:close-requested");
     }
   });
 
@@ -385,21 +412,24 @@ function createWindow(): void {
   // Never navigate away to external URLs inside the app window.
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("excali://")) {
+    if (!url.startsWith("drawium://")) {
       event.preventDefault();
     }
   });
 
-  void mainWindow.loadURL("excali://app/");
+  void mainWindow.loadURL("drawium://app/");
 }
 
-app.setName("excali");
+app.setName("drawium");
 app.whenReady().then(() => {
   const dirs = resolveBuildDirs();
   webRoot = dirs.webRoot;
   preloadPath = dirs.preloadPath;
   if (!existsSync(join(webRoot, "index.html")) || !existsSync(preloadPath)) {
-    console.error(`[excali] Missing build artifacts: webRoot=${webRoot}, preload=${preloadPath}`);
+    console.error(`[drawium] Missing build artifacts: webRoot=${webRoot}, preload=${preloadPath}`);
+  }
+  if (process.env.DRAWIUM_GPU_INFO === "1") {
+    console.log("[drawium-gpu]", app.getGPUFeatureStatus());
   }
   registerProtocol();
   registerIpc();

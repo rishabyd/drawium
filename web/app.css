@@ -36,7 +36,7 @@ body,
   user-select: none;
 }
 
-.excali-root {
+.drawium-root {
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -45,7 +45,7 @@ body,
 }
 
 /* Custom Adwaita/GNOME-inspired frameless headerbar */
-.excali-titlebar {
+.drawium-titlebar {
   position: relative;
   height: var(--tb-height);
   flex: 0 0 var(--tb-height);
@@ -60,14 +60,14 @@ body,
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
-.excali-tb-left {
+.drawium-tb-left {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.excali-brand-badge {
+.drawium-brand-badge {
   width: 18px;
   height: 18px;
   border-radius: 5px;
@@ -79,14 +79,14 @@ body,
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
-.excali-brand-name {
+.drawium-brand-name {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--tb-muted);
 }
 
-.excali-tb-center {
+.drawium-tb-center {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -99,13 +99,13 @@ body,
   color: var(--tb-fg);
 }
 
-.excali-doc-name {
+.drawium-doc-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.excali-dirty-dot {
+.drawium-dirty-dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
@@ -116,12 +116,12 @@ body,
   transition: opacity 120ms ease, transform 120ms ease;
 }
 
-.excali-dirty-dot.visible {
+.drawium-dirty-dot.visible {
   opacity: 1;
   transform: scale(1);
 }
 
-.excali-tb-controls {
+.drawium-tb-controls {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -129,7 +129,7 @@ body,
   -webkit-app-region: no-drag;
 }
 
-.excali-win-btn {
+.drawium-win-btn {
   width: 24px;
   height: 24px;
   padding: 0;
@@ -145,26 +145,26 @@ body,
   transition: background-color 110ms ease, transform 80ms ease;
 }
 
-.excali-win-btn:hover {
+.drawium-win-btn:hover {
   background: var(--tb-btn-hover);
 }
 
-.excali-win-btn:active {
+.drawium-win-btn:active {
   background: var(--tb-btn-active);
   transform: scale(0.94);
 }
 
-.excali-win-btn.close:hover {
+.drawium-win-btn.close:hover {
   background: rgba(224, 27, 36, 0.16);
   color: #e01b24;
 }
 
-[data-shell-theme="dark"] .excali-win-btn.close:hover {
+[data-shell-theme="dark"] .drawium-win-btn.close:hover {
   background: rgba(246, 97, 81, 0.24);
   color: #ff7b6b;
 }
 
-.excali-canvas-host {
+.drawium-canvas-host {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
@@ -172,7 +172,7 @@ body,
   user-select: text;
 }
 
-.excali-loading {
+.drawium-loading {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -182,7 +182,7 @@ body,
   font-size: 13px;
 }
 
-.excali-toast {
+.drawium-toast {
   position: fixed;
   right: 16px;
   bottom: 16px;
@@ -198,7 +198,7 @@ body,
   max-width: 420px;
 }
 
-.excali-banner {
+.drawium-banner {
   position: fixed;
   top: calc(var(--tb-height) + 14px);
   left: 50%;
@@ -216,14 +216,14 @@ body,
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
 }
 
-[data-shell-theme="dark"] .excali-banner {
+[data-shell-theme="dark"] .drawium-banner {
   background: #2f2818;
   color: #f5dfb0;
   border-color: #574824;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
 
-.excali-banner button {
+.drawium-banner button {
   border: 1px solid #dec389;
   background: #ffffff;
   color: #34343b;
@@ -233,26 +233,26 @@ body,
   cursor: pointer;
 }
 
-[data-shell-theme="dark"] .excali-banner button {
+[data-shell-theme="dark"] .drawium-banner button {
   border-color: #63532d;
   background: #25252b;
   color: #e7e7ee;
 }
 
-.excali-banner button:hover {
+.drawium-banner button:hover {
   background: #f5f4fb;
 }
 
-[data-shell-theme="dark"] .excali-banner button:hover {
+[data-shell-theme="dark"] .drawium-banner button:hover {
   background: #33333c;
 }
 
-.excali-banner button.primary {
+.drawium-banner button.primary {
   background: #6965db;
   color: #ffffff;
   border-color: #6965db;
 }
 
-.excali-banner button.primary:hover {
+.drawium-banner button.primary:hover {
   background: #5b57cf;
 }

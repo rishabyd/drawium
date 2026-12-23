@@ -10,6 +10,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
+import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 
@@ -52,9 +53,9 @@ export class ConflictError extends Error {
 
 export function xdgPaths(env: Record<string, string | undefined> = process.env): XdgPaths {
   const home = env.HOME || homedir();
-  const configDir = join(env.XDG_CONFIG_HOME || join(home, ".config"), "excali");
-  const stateDir = join(env.XDG_STATE_HOME || join(home, ".local", "state"), "excali");
-  const dataDir = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "excali");
+  const configDir = join(env.XDG_CONFIG_HOME || join(home, ".config"), "drawium");
+  const stateDir = join(env.XDG_STATE_HOME || join(home, ".local", "state"), "drawium");
+  const dataDir = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "drawium");
   return {
     configDir,
     stateDir,
@@ -150,12 +151,69 @@ export function atomicWrite(targetPath: string, data: string | Uint8Array): { si
   return { size: bytes.byteLength, hash: hashBytes(bytes) };
 }
 
+export async function atomicWriteAsync(
+  targetPath: string,
+  data: string | Uint8Array,
+): Promise<{ size: number; hash: string }> {
+  const abs = resolve(targetPath);
+  const dir = dirname(abs);
+  await mkdir(dir, { recursive: true });
+  const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : data;
+  const tmpName = `.${basename(abs)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+  const tmpPath = join(dir, tmpName);
+  let handle: Awaited<ReturnType<typeof open>> | null = null;
+  try {
+    handle = await open(tmpPath, "w", 0o644);
+    let offset = 0;
+    while (offset < bytes.byteLength) {
+      const { bytesWritten } = await handle.write(bytes, offset, bytes.byteLength - offset);
+      offset += bytesWritten;
+    }
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await rename(tmpPath, abs);
+  } catch (err) {
+    if (handle !== null) {
+      try {
+        await handle.close();
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      await unlink(tmpPath);
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+  return { size: bytes.byteLength, hash: hashBytes(bytes) };
+}
+
 export function readDocument(rawPath: string): DocumentPayload {
   const abs = resolve(rawPath);
   if (!isExcalidrawPath(abs)) {
     throw new Error("Choose a .excalidraw drawing");
   }
   const bytes = readFileSync(abs);
+  const content = bytes.toString("utf8");
+  validateExcalidrawJson(content);
+  return {
+    path: abs,
+    name: basename(abs),
+    content,
+    hash: hashBytes(bytes),
+    size: bytes.byteLength,
+  };
+}
+
+export async function readDocumentAsync(rawPath: string): Promise<DocumentPayload> {
+  const abs = resolve(rawPath);
+  if (!isExcalidrawPath(abs)) {
+    throw new Error("Choose a .excalidraw drawing");
+  }
+  const bytes = await readFile(abs);
   const content = bytes.toString("utf8");
   validateExcalidrawJson(content);
   return {
@@ -194,6 +252,41 @@ export function saveDocument(
   };
 }
 
+export async function saveDocumentAsync(
+  rawPath: string,
+  content: string,
+  expectedHash?: string | null,
+  forceOverwrite = false,
+): Promise<SaveMeta> {
+  const abs = normalizeSavePath(rawPath);
+  validateExcalidrawJson(content);
+  if (expectedHash && !forceOverwrite) {
+    try {
+      const diskBytes = await readFile(abs);
+      if (hashBytes(diskBytes) !== expectedHash) {
+        throw new ConflictError(
+          "This drawing changed on disk. Use Save As to keep your edits in another file.",
+        );
+      }
+    } catch (err) {
+      if (err instanceof ConflictError) {
+        throw err;
+      }
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw err;
+      }
+    }
+  }
+  const normalized = content.endsWith("\n") ? content : `${content}\n`;
+  const { size, hash } = await atomicWriteAsync(abs, normalized);
+  return {
+    path: abs,
+    name: basename(abs),
+    hash,
+    size,
+  };
+}
+
 export function loadRecentFiles(paths: XdgPaths): string[] {
   try {
     if (!existsSync(paths.recentFile)) {
@@ -223,14 +316,36 @@ export function pushRecentFile(paths: XdgPaths, filePath: string): string[] {
   return next;
 }
 
-export function saveRecovery(paths: XdgPaths, content: string, sourcePath: string | null): void {
-  validateExcalidrawJson(content);
+export function saveRecovery(
+  paths: XdgPaths,
+  content: string,
+  sourcePath: string | null,
+  skipValidate = false,
+): void {
+  if (!skipValidate) {
+    validateExcalidrawJson(content);
+  }
   const payload: RecoveryPayload = {
     content,
     sourcePath,
     savedAt: Date.now(),
   };
   atomicWrite(paths.recoveryFile, JSON.stringify(payload));
+}
+
+export async function saveRecoveryAsync(
+  paths: XdgPaths,
+  content: string,
+  sourcePath: string | null,
+): Promise<void> {
+  // Recovery payloads come directly from Excalidraw's own serializeAsJSON; skip
+  // synchronous full JSON.parse re-validation to avoid stalling on large images.
+  const payload: RecoveryPayload = {
+    content,
+    sourcePath,
+    savedAt: Date.now(),
+  };
+  await atomicWriteAsync(paths.recoveryFile, JSON.stringify(payload));
 }
 
 export function loadRecovery(paths: XdgPaths): RecoveryPayload | null {
@@ -277,4 +392,8 @@ export function loadLibrary(paths: XdgPaths): string | null {
 export function saveLibrary(paths: XdgPaths, content: string): void {
   JSON.parse(content);
   atomicWrite(paths.libraryFile, content);
+}
+
+export async function saveLibraryAsync(paths: XdgPaths, content: string): Promise<void> {
+  await atomicWriteAsync(paths.libraryFile, content);
 }

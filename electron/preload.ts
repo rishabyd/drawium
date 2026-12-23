@@ -1,40 +1,40 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 const api = {
-  init: () => ipcRenderer.invoke("excali:init"),
-  openPath: (filePath: string) => ipcRenderer.invoke("excali:open-path", filePath),
+  init: () => ipcRenderer.invoke("drawium:init"),
+  openPath: (filePath: string) => ipcRenderer.invoke("drawium:open-path", filePath),
   openDialog: (currentPath: string | null) =>
-    ipcRenderer.invoke("excali:dialog-open", currentPath),
+    ipcRenderer.invoke("drawium:dialog-open", currentPath),
   save: (payload: { path: string; content: string; expectedHash: string | null }) =>
-    ipcRenderer.invoke("excali:save", payload),
+    ipcRenderer.invoke("drawium:save", payload),
   saveDialog: (payload: { suggestedPath: string | null; content: string }) =>
-    ipcRenderer.invoke("excali:dialog-save", payload),
+    ipcRenderer.invoke("drawium:dialog-save", payload),
   saveRecovery: (payload: { content: string; sourcePath: string | null }) =>
-    ipcRenderer.invoke("excali:recovery-save", payload),
-  clearRecovery: () => ipcRenderer.invoke("excali:recovery-clear"),
-  saveLibrary: (content: string) => ipcRenderer.invoke("excali:library-save", content),
-  setTitle: (title: string) => ipcRenderer.send("excali:set-title", title),
-  setThemeBg: (theme: "light" | "dark") => ipcRenderer.send("excali:set-theme", theme),
-  minimize: () => ipcRenderer.send("excali:win-minimize"),
-  toggleMaximize: () => ipcRenderer.send("excali:win-toggle-maximize"),
-  requestClose: () => ipcRenderer.send("excali:win-close"),
-  forceQuit: () => ipcRenderer.send("excali:win-force-quit"),
-  isMaximized: () => ipcRenderer.invoke("excali:win-is-maximized") as Promise<boolean>,
+    ipcRenderer.invoke("drawium:recovery-save", payload),
+  clearRecovery: () => ipcRenderer.invoke("drawium:recovery-clear"),
+  saveLibrary: (content: string) => ipcRenderer.invoke("drawium:library-save", content),
+  setTitle: (title: string) => ipcRenderer.send("drawium:set-title", title),
+  setThemeBg: (theme: "light" | "dark") => ipcRenderer.send("drawium:set-theme", theme),
+  minimize: () => ipcRenderer.send("drawium:win-minimize"),
+  toggleMaximize: () => ipcRenderer.send("drawium:win-toggle-maximize"),
+  requestClose: () => ipcRenderer.send("drawium:win-close"),
+  forceQuit: () => ipcRenderer.send("drawium:win-force-quit"),
+  isMaximized: () => ipcRenderer.invoke("drawium:win-is-maximized") as Promise<boolean>,
   onMaximizedChanged: (callback: (maximized: boolean) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, maximized: boolean) =>
       callback(maximized);
-    ipcRenderer.on("excali:maximized", listener);
+    ipcRenderer.on("drawium:maximized", listener);
     return () => {
-      ipcRenderer.removeListener("excali:maximized", listener);
+      ipcRenderer.removeListener("drawium:maximized", listener);
     };
   },
   onCloseRequested: (callback: () => void) => {
     const listener = () => callback();
-    ipcRenderer.on("excali:close-requested", listener);
+    ipcRenderer.on("drawium:close-requested", listener);
     return () => {
-      ipcRenderer.removeListener("excali:close-requested", listener);
+      ipcRenderer.removeListener("drawium:close-requested", listener);
     };
   },
 };
 
-contextBridge.exposeInMainWorld("excaliHost", api);
+contextBridge.exposeInMainWorld("drawiumHost", api);

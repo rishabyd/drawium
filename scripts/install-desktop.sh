@@ -9,13 +9,13 @@ fi
 
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/mime/packages"
 
-cat > "$HOME/.local/bin/excali" <<EOF
+cat > "$HOME/.local/bin/drawium" <<EOF
 #!/usr/bin/env bash
 exec "$root/node_modules/.bin/electron" "$root/build/electron/main.cjs" "\$@"
 EOF
-chmod 755 "$HOME/.local/bin/excali"
+chmod 755 "$HOME/.local/bin/drawium"
 
-cat > "$HOME/.local/share/mime/packages/excali.xml" <<'EOF'
+cat > "$HOME/.local/share/mime/packages/drawium.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-excalidraw+json">
@@ -26,16 +26,16 @@ cat > "$HOME/.local/share/mime/packages/excali.xml" <<'EOF'
 </mime-info>
 EOF
 
-cat > "$HOME/.local/share/applications/excali.desktop" <<EOF
+cat > "$HOME/.local/share/applications/drawium.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Excali
+Name=Drawium
 Comment=Fast offline local Excalidraw editor
-Exec=$HOME/.local/bin/excali %f
+Exec=$HOME/.local/bin/drawium %f
 Terminal=false
 Categories=Graphics;2DGraphics;VectorGraphics;
 MimeType=application/x-excalidraw+json;
-StartupWMClass=excali
+StartupWMClass=drawium
 EOF
 
 if command -v update-mime-database >/dev/null 2>&1; then
@@ -45,4 +45,4 @@ if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$HOME/.local/share/applications" || true
 fi
 
-echo "Installed ~/.local/bin/excali and .excalidraw desktop association."
+echo "Installed ~/.local/bin/drawium and .excalidraw desktop association."
