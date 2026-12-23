@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+BIN_DIR="${DRAWIUM_BIN_DIR:-$HOME/.local/bin}"
 
 if [[ ! -f "$root/build/electron/main.cjs" ]]; then
   echo "build/electron/main.cjs not found. Run 'bun run build' first." >&2
   exit 1
 fi
 
-mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/mime/packages"
+mkdir -p "$BIN_DIR" "$DATA_HOME/applications" "$DATA_HOME/mime/packages"
 
-cat > "$HOME/.local/bin/drawium" <<EOF
+cat > "$BIN_DIR/drawium" <<EOF
 #!/usr/bin/env bash
 exec "$root/node_modules/.bin/electron" "$root/build/electron/main.cjs" "\$@"
 EOF
-chmod 755 "$HOME/.local/bin/drawium"
+chmod 755 "$BIN_DIR/drawium"
 
-cat > "$HOME/.local/share/mime/packages/drawium.xml" <<'EOF'
+cat > "$DATA_HOME/mime/packages/drawium.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-excalidraw+json">
@@ -26,12 +28,12 @@ cat > "$HOME/.local/share/mime/packages/drawium.xml" <<'EOF'
 </mime-info>
 EOF
 
-cat > "$HOME/.local/share/applications/drawium.desktop" <<EOF
+cat > "$DATA_HOME/applications/drawium.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Drawium
 Comment=Fast offline local Excalidraw editor
-Exec="$HOME/.local/bin/drawium" %f
+Exec="$BIN_DIR/drawium" %f
 Terminal=false
 Categories=Graphics;2DGraphics;VectorGraphics;
 MimeType=application/x-excalidraw+json;
@@ -39,10 +41,10 @@ StartupWMClass=drawium
 EOF
 
 if command -v update-mime-database >/dev/null 2>&1; then
-  update-mime-database "$HOME/.local/share/mime" || true
+  update-mime-database "$DATA_HOME/mime" || true
 fi
 if command -v update-desktop-database >/dev/null 2>&1; then
-  update-desktop-database "$HOME/.local/share/applications" || true
+  update-desktop-database "$DATA_HOME/applications" || true
 fi
 
-echo "Installed ~/.local/bin/drawium and .excalidraw desktop association."
+echo "Installed $BIN_DIR/drawium and .excalidraw desktop association."

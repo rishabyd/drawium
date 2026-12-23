@@ -10,6 +10,15 @@ curl -fsSL https://raw.githubusercontent.com/rishabyd/drawium/main/install.sh | 
 
 Options (via `sh -s --`): `--version 0.0.1`, `--uninstall`.
 
+## Uninstall
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rishabyd/drawium/main/uninstall.sh | sh
+```
+
+From an extracted release bundle or a local checkout, run `./uninstall.sh`.
+Drawings, shape libraries, recovery data, and settings are preserved.
+
 ## Features
 
 - **Custom GNOME/Adwaita-matched frameless titlebar** (`frame: false`): replaces Chromium's ugly fallback Wayland CSD bar with a sleek 38px headerbar (`-webkit-app-region: drag`), centered filename + animated unsaved dot, circular GNOME-style window buttons (minimize, maximize/restore, close), double-click to maximize, and **automatic light/dark theme sync** with Excalidraw.

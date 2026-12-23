@@ -62,6 +62,9 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$UNINSTALL" -eq 1 ]; then
+  if [ -f "$INSTALL_DIR/uninstall.sh" ]; then
+    exec sh "$INSTALL_DIR/uninstall.sh"
+  fi
   echo "Uninstalling Drawium..."
   rm -f "$BIN_DIR/drawium" "$APPS_DIR/drawium.desktop" "$MIME_DIR/packages/drawium.xml"
   rm -rf "$INSTALL_DIR"
