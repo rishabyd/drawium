@@ -3,14 +3,18 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  fchmodSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { open, readFile, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 
@@ -34,6 +38,7 @@ export interface DocumentPayload {
 export interface RecoveryPayload {
   content: string;
   sourcePath: string | null;
+  sourceHash: string | null;
   savedAt: number;
 }
 
@@ -113,19 +118,73 @@ export function validateExcalidrawJson(content: string): void {
   }
 }
 
+// Resolve existing links to their real destination so replacing a drawing
+// preserves both the link and the target's permissions.
+function resolveWriteTarget(path: string): string {
+  const abs = resolve(path);
+  try {
+    return realpathSync(abs);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+    try {
+      if (lstatSync(abs).isSymbolicLink()) {
+        throw new Error("Cannot save through a dangling symbolic link");
+      }
+    } catch (linkError) {
+      if ((linkError as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw linkError;
+      }
+    }
+    mkdirSync(dirname(abs), { recursive: true });
+    return join(realpathSync(dirname(abs)), basename(abs));
+  }
+}
+
+function existingMode(path: string): number | null {
+  try {
+    return statSync(path).mode & 0o777;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+    return null;
+  }
+}
+
+// Serialize operations on the same destination, including aliases to it.
+const fileQueues = new Map<string, Promise<unknown>>();
+
+async function withFileQueue<T>(path: string, operation: () => Promise<T> | T): Promise<T> {
+  const previous = fileQueues.get(path);
+  const pending = (previous ?? Promise.resolve()).catch(() => {}).then(operation);
+  fileQueues.set(path, pending);
+  try {
+    return await pending;
+  } finally {
+    if (fileQueues.get(path) === pending) {
+      fileQueues.delete(path);
+    }
+  }
+}
+
 export function atomicWrite(targetPath: string, data: string | Uint8Array): { size: number; hash: string } {
-  const abs = resolve(targetPath);
+  const abs = resolveWriteTarget(targetPath);
   const dir = dirname(abs);
-  mkdirSync(dir, { recursive: true });
+  const mode = existingMode(abs);
   const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : data;
   const tmpName = `.${basename(abs)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
   const tmpPath = join(dir, tmpName);
   let fd: number | null = null;
   try {
-    fd = openSync(tmpPath, "w", 0o644);
+    fd = openSync(tmpPath, "wx", 0o600);
     let offset = 0;
     while (offset < bytes.byteLength) {
       offset += writeSync(fd, bytes, offset, bytes.byteLength - offset);
+    }
+    if (mode !== null) {
+      fchmodSync(fd, mode);
     }
     fsyncSync(fd);
     closeSync(fd);
@@ -154,25 +213,35 @@ export function atomicWrite(targetPath: string, data: string | Uint8Array): { si
 export async function atomicWriteAsync(
   targetPath: string,
   data: string | Uint8Array,
+  beforeCommit?: () => Promise<void> | void,
 ): Promise<{ size: number; hash: string }> {
-  const abs = resolve(targetPath);
+  const abs = resolveWriteTarget(targetPath);
   const dir = dirname(abs);
-  await mkdir(dir, { recursive: true });
+  const mode = existingMode(abs);
   const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : data;
   const tmpName = `.${basename(abs)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
   const tmpPath = join(dir, tmpName);
   let handle: Awaited<ReturnType<typeof open>> | null = null;
   try {
-    handle = await open(tmpPath, "w", 0o644);
+    handle = await open(tmpPath, "wx", 0o600);
     let offset = 0;
     while (offset < bytes.byteLength) {
       const { bytesWritten } = await handle.write(bytes, offset, bytes.byteLength - offset);
       offset += bytesWritten;
     }
+    if (mode !== null) {
+      await handle.chmod(mode);
+    }
     await handle.sync();
     await handle.close();
     handle = null;
-    await rename(tmpPath, abs);
+    if (beforeCommit) {
+      const pending = beforeCommit();
+      if (pending) {
+        await pending;
+      }
+    }
+    renameSync(tmpPath, abs);
   } catch (err) {
     if (handle !== null) {
       try {
@@ -233,14 +302,8 @@ export function saveDocument(
 ): SaveMeta {
   const abs = normalizeSavePath(rawPath);
   validateExcalidrawJson(content);
-  if (expectedHash && !forceOverwrite && existsSync(abs)) {
-    const diskBytes = readFileSync(abs);
-    const diskHash = hashBytes(diskBytes);
-    if (diskHash !== expectedHash) {
-      throw new ConflictError(
-        "This drawing changed on disk. Use Save As to keep your edits in another file.",
-      );
-    }
+  if (!forceOverwrite) {
+    assertExpectedHash(abs, expectedHash);
   }
   const normalized = content.endsWith("\n") ? content : `${content}\n`;
   const { size, hash } = atomicWrite(abs, normalized);
@@ -252,6 +315,42 @@ export function saveDocument(
   };
 }
 
+function assertExpectedHash(path: string, expectedHash?: string | null): void {
+  if (!expectedHash) {
+    return;
+  }
+  try {
+    if (hashBytes(readFileSync(path)) === expectedHash) {
+      return;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+  }
+  throw new ConflictError(
+    "This drawing changed on disk. Use Save As to keep your edits in another file.",
+  );
+}
+
+async function assertExpectedHashAsync(path: string, expectedHash?: string | null): Promise<void> {
+  if (!expectedHash) {
+    return;
+  }
+  try {
+    if (hashBytes(await readFile(path)) === expectedHash) {
+      return;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+  }
+  throw new ConflictError(
+    "This drawing changed on disk. Use Save As to keep your edits in another file.",
+  );
+}
+
 export async function saveDocumentAsync(
   rawPath: string,
   content: string,
@@ -260,31 +359,19 @@ export async function saveDocumentAsync(
 ): Promise<SaveMeta> {
   const abs = normalizeSavePath(rawPath);
   validateExcalidrawJson(content);
-  if (expectedHash && !forceOverwrite) {
-    try {
-      const diskBytes = await readFile(abs);
-      if (hashBytes(diskBytes) !== expectedHash) {
-        throw new ConflictError(
-          "This drawing changed on disk. Use Save As to keep your edits in another file.",
-        );
+  const target = resolveWriteTarget(abs);
+  return withFileQueue(target, async () => {
+    const normalized = content.endsWith("\n") ? content : `${content}\n`;
+    const { size, hash } = await atomicWriteAsync(target, normalized, async () => {
+      if (!forceOverwrite) {
+        await assertExpectedHashAsync(abs, expectedHash);
       }
-    } catch (err) {
-      if (err instanceof ConflictError) {
-        throw err;
+      if (resolveWriteTarget(abs) !== target) {
+        throw new ConflictError("The drawing's destination changed on disk.");
       }
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw err;
-      }
-    }
-  }
-  const normalized = content.endsWith("\n") ? content : `${content}\n`;
-  const { size, hash } = await atomicWriteAsync(abs, normalized);
-  return {
-    path: abs,
-    name: basename(abs),
-    hash,
-    size,
-  };
+    });
+    return { path: abs, name: basename(abs), hash, size };
+  });
 }
 
 export function loadRecentFiles(paths: XdgPaths): string[] {
@@ -321,6 +408,7 @@ export function saveRecovery(
   content: string,
   sourcePath: string | null,
   skipValidate = false,
+  sourceHash: string | null = null,
 ): void {
   if (!skipValidate) {
     validateExcalidrawJson(content);
@@ -328,24 +416,43 @@ export function saveRecovery(
   const payload: RecoveryPayload = {
     content,
     sourcePath,
+    sourceHash,
     savedAt: Date.now(),
   };
+  invalidateRecoveryWrites(paths);
   atomicWrite(paths.recoveryFile, JSON.stringify(payload));
+}
+
+const recoveryGenerations = new Map<string, number>();
+
+function invalidateRecoveryWrites(paths: XdgPaths): void {
+  const key = resolve(paths.recoveryFile);
+  recoveryGenerations.set(key, (recoveryGenerations.get(key) ?? 0) + 1);
 }
 
 export async function saveRecoveryAsync(
   paths: XdgPaths,
   content: string,
   sourcePath: string | null,
+  sourceHash: string | null = null,
 ): Promise<void> {
   // Recovery payloads come directly from Excalidraw's own serializeAsJSON; skip
   // synchronous full JSON.parse re-validation to avoid stalling on large images.
   const payload: RecoveryPayload = {
     content,
     sourcePath,
+    sourceHash,
     savedAt: Date.now(),
   };
-  await atomicWriteAsync(paths.recoveryFile, JSON.stringify(payload));
+  const key = resolve(paths.recoveryFile);
+  const generation = recoveryGenerations.get(key) ?? 0;
+  await withFileQueue(key, async () => {
+    await atomicWriteAsync(key, JSON.stringify(payload), () => {
+      if ((recoveryGenerations.get(key) ?? 0) !== generation) {
+        throw new Error("Recovery snapshot was superseded");
+      }
+    });
+  });
 }
 
 export function loadRecovery(paths: XdgPaths): RecoveryPayload | null {
@@ -361,6 +468,7 @@ export function loadRecovery(paths: XdgPaths): RecoveryPayload | null {
     return {
       content: parsed.content,
       sourcePath: typeof parsed.sourcePath === "string" ? parsed.sourcePath : null,
+      sourceHash: typeof parsed.sourceHash === "string" ? parsed.sourceHash : null,
       savedAt: parsed.savedAt,
     };
   } catch {
@@ -368,13 +476,13 @@ export function loadRecovery(paths: XdgPaths): RecoveryPayload | null {
   }
 }
 
-export function clearRecovery(paths: XdgPaths): void {
+export function clearRecovery(paths: XdgPaths): boolean {
+  invalidateRecoveryWrites(paths);
   try {
-    if (existsSync(paths.recoveryFile)) {
-      unlinkSync(paths.recoveryFile);
-    }
-  } catch {
-    // ignore
+    unlinkSync(paths.recoveryFile);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT";
   }
 }
 
@@ -395,5 +503,5 @@ export function saveLibrary(paths: XdgPaths, content: string): void {
 }
 
 export async function saveLibraryAsync(paths: XdgPaths, content: string): Promise<void> {
-  await atomicWriteAsync(paths.libraryFile, content);
+  await withFileQueue(resolve(paths.libraryFile), () => atomicWriteAsync(paths.libraryFile, content));
 }

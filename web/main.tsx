@@ -1,7 +1,7 @@
 import {
   Excalidraw,
   MainMenu,
-  getSceneVersion,
+  loadFromBlob,
   restore,
   restoreLibraryItems,
   serializeAsJSON,
@@ -14,26 +14,31 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { DragEvent as ReactDragEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { captureDocument, sameDocument } from "./document-state";
+import type { DocumentSnapshot } from "./document-state";
 
+type Scene = ReturnType<typeof restore>;
+type SceneMode = "clean" | "recovered" | "imported";
 type PendingAction =
   | { kind: "new" }
   | { kind: "open" }
   | { kind: "open-recent"; path: string }
+  | { kind: "import"; scene: Scene }
   | { kind: "quit" };
 
 const host = window.drawiumHost;
 
 function baseName(filePath: string | null): string {
-  if (!filePath) {
-    return "Untitled.excalidraw";
-  }
-  const idx = filePath.lastIndexOf("/");
-  return idx >= 0 ? filePath.slice(idx + 1) : filePath;
+  return filePath?.split("/").pop() || "Untitled.excalidraw";
 }
 
-function parseSceneJson(raw: string) {
+function parseSceneJson(raw: string): Scene {
   const parsed = JSON.parse(raw);
+  if (parsed?.type !== "excalidraw" || !Array.isArray(parsed.elements)) {
+    throw new Error("Expected an Excalidraw drawing");
+  }
   return restore(
     {
       elements: parsed.elements ?? [],
@@ -42,7 +47,15 @@ function parseSceneJson(raw: string) {
     },
     null,
     null,
+    { repairBindings: true },
   );
+}
+
+function readScene(api: ExcalidrawImperativeAPI) {
+  const elements = api.getSceneElementsIncludingDeleted();
+  const appState = api.getAppState();
+  const files = api.getFiles();
+  return { elements, appState, files, snapshot: captureDocument(elements, appState, files) };
 }
 
 function App() {
@@ -50,34 +63,43 @@ function App() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const titleNameRef = useRef<HTMLSpanElement | null>(null);
   const dirtyDotRef = useRef<HTMLSpanElement | null>(null);
-
-  // Hot mutable refs — NEVER call React setState inside onChange!
-  const elementsRef = useRef<readonly OrderedExcalidrawElement[]>([]);
-  const appStateRef = useRef<AppState | null>(null);
-  const filesRef = useRef<BinaryFiles>({});
   const currentPathRef = useRef<string | null>(null);
   const currentHashRef = useRef<string | null>(null);
-  const savedVersionRef = useRef<number>(0);
-  const latestVersionRef = useRef<number>(0);
-  const recoveryVersionRef = useRef<number>(0);
-  const dirtyRef = useRef<boolean>(false);
-  const pointerDownRef = useRef<boolean>(false);
+  const savedSnapshotRef = useRef<DocumentSnapshot | null>(null);
+  const latestSnapshotRef = useRef<DocumentSnapshot | null>(null);
+  const recoverySnapshotRef = useRef<DocumentSnapshot | null>(null);
+  const recoveryGenerationRef = useRef(0);
+  const recoveryWritingRef = useRef(false);
+  const recoveryFailedRef = useRef(false);
+  const recoveryBlockedRef = useRef(false);
+  const dirtyRef = useRef(false);
+  const pointerDownRef = useRef(false);
   const themeRef = useRef<"light" | "dark">("dark");
   const recoveryTimerRef = useRef<number | null>(null);
   const idleHandleRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const busyRef = useRef<boolean>(false);
+  const busyRef = useRef(false);
+  const closeAfterBusyRef = useRef(false);
   const libraryTimerRef = useRef<number | null>(null);
-  const pendingLibraryRef = useRef<LibraryItems | null>(null);
+  const pendingLibraryRef = useRef<LibraryItems | undefined>(undefined);
+  const sceneIdRef = useRef(0);
+  const initializedRef = useRef(false);
+  const sceneModeRef = useRef<SceneMode>("clean");
+  const replayedDropsRef = useRef(new WeakSet<DragEvent>());
 
   const [ready, setReady] = useState(false);
+  const [initialized, setInitialized] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [recoveryPrompt, setRecoveryPrompt] = useState<DrawiumRecovery | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
-  const [initialScene, setInitialScene] = useState<ReturnType<typeof restore> | null>(null);
-  const [initialLibrary, setInitialLibrary] = useState<LibraryItems | undefined>(undefined);
+  const [incomingPaths, setIncomingPaths] = useState<string[]>([]);
+  const [session, setSession] = useState<{ id: number; scene: Scene | null; library?: LibraryItems }>({
+    id: 0,
+    scene: null,
+  });
 
   const syncTitle = useCallback(() => {
     const name = baseName(currentPathRef.current);
@@ -89,9 +111,7 @@ function App() {
     if (titleNameRef.current && titleNameRef.current.textContent !== name) {
       titleNameRef.current.textContent = name;
     }
-    if (dirtyDotRef.current) {
-      dirtyDotRef.current.classList.toggle("visible", dirtyRef.current);
-    }
+    dirtyDotRef.current?.classList.toggle("visible", dirtyRef.current);
   }, []);
 
   const syncTheme = useCallback((theme: "light" | "dark") => {
@@ -100,9 +120,7 @@ function App() {
     }
     themeRef.current = theme;
     document.documentElement.setAttribute("data-shell-theme", theme);
-    if (rootRef.current) {
-      rootRef.current.setAttribute("data-shell-theme", theme);
-    }
+    rootRef.current?.setAttribute("data-shell-theme", theme);
     host.setThemeBg(theme);
   }, []);
 
@@ -117,289 +135,318 @@ function App() {
     }, durationMs);
   }, []);
 
+  const setOperationBusy = useCallback((value: boolean) => {
+    busyRef.current = value;
+    setBusy(value);
+  }, []);
+
   const cancelRecoveryTimer = useCallback(() => {
     if (recoveryTimerRef.current !== null) {
       window.clearTimeout(recoveryTimerRef.current);
       recoveryTimerRef.current = null;
     }
-    if (idleHandleRef.current !== null && "cancelIdleCallback" in window) {
+    if (idleHandleRef.current !== null) {
       window.cancelIdleCallback(idleHandleRef.current);
       idleHandleRef.current = null;
     }
   }, []);
 
-  const flushRecoveryNow = useCallback(async () => {
-    if (pointerDownRef.current || !dirtyRef.current) {
-      return;
-    }
-    const version = latestVersionRef.current;
-    if (version === recoveryVersionRef.current) {
-      return;
-    }
-    const appState = appStateRef.current;
-    if (!appState) {
-      return;
-    }
-    const content = serializeAsJSON(
-      elementsRef.current,
-      appState,
-      filesRef.current,
-      "local",
-    );
-    recoveryVersionRef.current = version;
-    await host
-      .saveRecovery({
-        content,
-        sourcePath: currentPathRef.current,
-      })
-      .catch(() => {});
-  }, []);
-
   const scheduleRecovery = useCallback(() => {
     cancelRecoveryTimer();
-    recoveryTimerRef.current = window.setTimeout(() => {
-      recoveryTimerRef.current = null;
-      if (pointerDownRef.current) {
+    if (!dirtyRef.current || busyRef.current || recoveryBlockedRef.current) {
+      return;
+    }
+    const flush = async () => {
+      if (!dirtyRef.current || busyRef.current || recoveryBlockedRef.current) {
+        return;
+      }
+      if (pointerDownRef.current || recoveryWritingRef.current) {
         scheduleRecovery();
         return;
       }
+      const api = apiRef.current;
+      if (!api || !initializedRef.current) {
+        return;
+      }
+      const { elements, appState, files, snapshot } = readScene(api);
+      if (sameDocument(snapshot, recoverySnapshotRef.current)) {
+        return;
+      }
+      const generation = recoveryGenerationRef.current;
+      recoveryWritingRef.current = true;
+      try {
+        const result = await host.saveRecovery({
+          content: serializeAsJSON(elements, appState, files, "local"),
+          sourcePath: currentPathRef.current,
+          sourceHash: currentHashRef.current,
+        });
+        if (generation === recoveryGenerationRef.current) {
+          if (!result.ok) {
+            throw new Error("Recovery write failed");
+          }
+          recoverySnapshotRef.current = snapshot;
+          recoveryFailedRef.current = false;
+        }
+      } catch {
+        if (generation === recoveryGenerationRef.current && !recoveryFailedRef.current) {
+          recoveryFailedRef.current = true;
+          showToast("Could not save crash recovery. Retrying…", 4000);
+        }
+      } finally {
+        recoveryWritingRef.current = false;
+        if (dirtyRef.current && !sameDocument(latestSnapshotRef.current, recoverySnapshotRef.current)) {
+          scheduleRecovery();
+        }
+      }
+    };
+    recoveryTimerRef.current = window.setTimeout(() => {
+      recoveryTimerRef.current = null;
       if ("requestIdleCallback" in window) {
-        // Wait for genuine idle time so large image-heavy boards never stutter mid-interaction.
         idleHandleRef.current = window.requestIdleCallback(() => {
           idleHandleRef.current = null;
-          void flushRecoveryNow();
-        });
+          void flush();
+        }, { timeout: 1000 });
       } else {
-        void flushRecoveryNow();
+        void flush();
       }
     }, 2000);
-  }, [cancelRecoveryTimer, flushRecoveryNow]);
+  }, [cancelRecoveryTimer, showToast]);
 
-  const applyLoadedDoc = useCallback(
-    (doc: DrawiumDoc) => {
-      const restored = parseSceneJson(doc.content);
-      currentPathRef.current = doc.path;
-      currentHashRef.current = doc.hash;
-      const version = getSceneVersion(restored.elements);
-      savedVersionRef.current = version;
-      latestVersionRef.current = version;
-      recoveryVersionRef.current = version;
-      dirtyRef.current = false;
-      elementsRef.current = restored.elements as readonly OrderedExcalidrawElement[];
-      filesRef.current = restored.files;
-      syncTheme(restored.appState.theme === "dark" ? "dark" : "light");
-      syncTitle();
-
-      const api = apiRef.current;
-      if (api) {
-        api.resetScene();
-        if (restored.files && Object.keys(restored.files).length > 0) {
-          api.addFiles(Object.values(restored.files));
-        }
-        api.updateScene({
-          elements: restored.elements,
-          appState: restored.appState,
-        });
-        api.scrollToContent(restored.elements, { fitToViewport: true });
-      } else {
-        setInitialScene(restored);
-      }
-    },
-    [syncTheme, syncTitle],
-  );
-
-  const resetToNew = useCallback(() => {
+  const clearSnapshot = useCallback(async () => {
     cancelRecoveryTimer();
-    currentPathRef.current = null;
-    currentHashRef.current = null;
-    savedVersionRef.current = 0;
-    latestVersionRef.current = 0;
-    recoveryVersionRef.current = 0;
-    dirtyRef.current = false;
-    elementsRef.current = [];
-    filesRef.current = {};
+    recoveryGenerationRef.current++;
+    recoverySnapshotRef.current = null;
+    recoveryFailedRef.current = false;
+    const result = await host.clearRecovery();
+    if (!result.ok) {
+      throw new Error("Could not clear the recovery snapshot");
+    }
+  }, [cancelRecoveryTimer]);
+
+  const trackSnapshot = useCallback((snapshot: DocumentSnapshot) => {
+    const changed = !sameDocument(snapshot, latestSnapshotRef.current);
+    latestSnapshotRef.current = snapshot;
+    const wasDirty = dirtyRef.current;
+    dirtyRef.current = !sameDocument(snapshot, savedSnapshotRef.current);
+    if (wasDirty !== dirtyRef.current) {
+      syncTitle();
+    }
+    if (dirtyRef.current && changed) {
+      scheduleRecovery();
+    } else if (wasDirty && !dirtyRef.current && !busyRef.current) {
+      void clearSnapshot().catch(() => showToast("Could not clear the recovery snapshot", 4000));
+    }
+  }, [clearSnapshot, scheduleRecovery, showToast, syncTitle]);
+
+  const mountScene = useCallback((scene: Scene | null, path: string | null, hash: string | null, mode: SceneMode) => {
+    cancelRecoveryTimer();
+    recoveryGenerationRef.current++;
+    currentPathRef.current = path;
+    currentHashRef.current = hash;
+    savedSnapshotRef.current = null;
+    latestSnapshotRef.current = null;
+    recoverySnapshotRef.current = null;
+    recoveryFailedRef.current = false;
+    dirtyRef.current = mode !== "clean";
+    sceneModeRef.current = mode;
+    apiRef.current = null;
+    initializedRef.current = false;
+    setInitialized(false);
+    setSession({ id: ++sceneIdRef.current, scene, library: pendingLibraryRef.current });
+    syncTheme(scene?.appState.theme === "light" ? "light" : "dark");
     syncTitle();
-    apiRef.current?.resetScene();
-    apiRef.current?.updateScene({ appState: { theme: "dark" } });
-    syncTheme("dark");
-    void host.clearRecovery().catch(() => {});
   }, [cancelRecoveryTimer, syncTheme, syncTitle]);
 
-  const saveDocumentFlow = useCallback(
-    async (saveAs: boolean) => {
-      if (busyRef.current) {
-        return;
+  const handleChange = useCallback((
+    elements: readonly OrderedExcalidrawElement[],
+    appState: AppState,
+    files: BinaryFiles,
+  ) => {
+    syncTheme(appState.theme === "dark" ? "dark" : "light");
+    const snapshot = captureDocument(elements, appState, files);
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      setInitialized(true);
+      latestSnapshotRef.current = snapshot;
+      savedSnapshotRef.current = sceneModeRef.current === "clean" ? snapshot : null;
+      recoverySnapshotRef.current = sceneModeRef.current === "recovered" ? snapshot : null;
+      dirtyRef.current = sceneModeRef.current !== "clean";
+      syncTitle();
+      if (dirtyRef.current && sceneModeRef.current === "imported") {
+        scheduleRecovery();
       }
-      const api = apiRef.current;
-      if (!api) {
-        return;
-      }
-      const elements = api.getSceneElementsIncludingDeleted();
-      const appState = api.getAppState();
-      const files = api.getFiles();
+      return;
+    }
+    trackSnapshot(snapshot);
+  }, [scheduleRecovery, syncTheme, syncTitle, trackSnapshot]);
+
+  const saveDocumentFlow = useCallback(async (saveAs: boolean) => {
+    const api = apiRef.current;
+    if (busyRef.current || !initializedRef.current || !api || recoveryBlockedRef.current || pendingAction) {
+      return;
+    }
+    const { elements, appState, files, snapshot } = readScene(api);
+    setOperationBusy(true);
+    cancelRecoveryTimer();
+    try {
       const content = serializeAsJSON(elements, appState, files, "local");
-      const targetVersion = getSceneVersion(elements);
-
-      busyRef.current = true;
-      try {
-        if (!saveAs && currentPathRef.current) {
-          const res = await host.save({
-            path: currentPathRef.current,
-            content,
-            expectedHash: currentHashRef.current,
-          });
-          if (!res.ok || !res.meta) {
-            showToast(res.error ?? "Save failed", 4000);
-            return;
-          }
-          currentPathRef.current = res.meta.path;
-          currentHashRef.current = res.meta.hash;
-          savedVersionRef.current = targetVersion;
-          recoveryVersionRef.current = targetVersion;
-          dirtyRef.current = latestVersionRef.current !== targetVersion;
-          if (res.recent) {
-            setRecent(res.recent);
-          }
-          cancelRecoveryTimer();
-          syncTitle();
-          showToast("Drawing saved");
-          return;
-        }
-
-        const res = await host.saveDialog({
-          suggestedPath: currentPathRef.current,
-          content,
-        });
-        if (res.cancelled) {
-          return;
-        }
-        if (!res.ok || !res.meta) {
-          showToast(res.error ?? "Save failed", 4000);
-          return;
-        }
-        currentPathRef.current = res.meta.path;
-        currentHashRef.current = res.meta.hash;
-        savedVersionRef.current = targetVersion;
-        recoveryVersionRef.current = targetVersion;
-        dirtyRef.current = latestVersionRef.current !== targetVersion;
-        if (res.recent) {
-          setRecent(res.recent);
-        }
-        cancelRecoveryTimer();
-        syncTitle();
-        showToast("Drawing saved");
-      } catch (err) {
-        showToast(`Save failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
-      } finally {
-        busyRef.current = false;
+      // Legacy recovery snapshots have no original disk hash. Require the
+      // native Save As dialog so overwriting any existing file is explicit.
+      const result = !saveAs && currentPathRef.current && currentHashRef.current
+        ? await host.save({ path: currentPathRef.current, content, expectedHash: currentHashRef.current })
+        : await host.saveDialog({ suggestedPath: currentPathRef.current, content });
+      if ("cancelled" in result && result.cancelled) {
+        return;
       }
-    },
-    [cancelRecoveryTimer, showToast, syncTitle],
-  );
+      if (!result.ok || !result.meta) {
+        showToast(result.error ?? "Save failed", 4000);
+        return;
+      }
+      currentPathRef.current = result.meta.path;
+      currentHashRef.current = result.meta.hash;
+      savedSnapshotRef.current = snapshot;
+      if (result.recent) {
+        setRecent(result.recent);
+      }
+      let recoveryCleared = true;
+      try {
+        await clearSnapshot();
+      } catch {
+        recoveryCleared = false;
+      }
+      trackSnapshot(readScene(api).snapshot);
+      syncTitle();
+      showToast(recoveryCleared ? "Drawing saved" : "Drawing saved, but recovery could not be cleared");
+    } catch (err) {
+      showToast(`Save failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
+    } finally {
+      setOperationBusy(false);
+      scheduleRecovery();
+    }
+  }, [cancelRecoveryTimer, clearSnapshot, pendingAction, scheduleRecovery, setOperationBusy, showToast, syncTitle, trackSnapshot]);
 
-  const openDialogFlow = useCallback(async () => {
+  const persistLibrary = useCallback(async () => {
+    if (libraryTimerRef.current !== null) {
+      window.clearTimeout(libraryTimerRef.current);
+      libraryTimerRef.current = null;
+    }
+    const items = pendingLibraryRef.current;
+    if (items) {
+      const result = await host.saveLibrary(JSON.stringify({ type: "excalidrawlib", version: 2, libraryItems: items }));
+      if (!result.ok) {
+        showToast("Could not save the shape library", 4000);
+      }
+    }
+  }, [showToast]);
+
+  const handleLibraryChange = useCallback((items: LibraryItems) => {
+    pendingLibraryRef.current = items;
+    if (libraryTimerRef.current !== null) {
+      window.clearTimeout(libraryTimerRef.current);
+    }
+    libraryTimerRef.current = window.setTimeout(() => {
+      void persistLibrary().catch(() => showToast("Could not save the shape library", 4000));
+    }, 500);
+  }, [persistLibrary, showToast]);
+
+  const runAction = useCallback(async (action: PendingAction) => {
     if (busyRef.current) {
       return;
     }
-    busyRef.current = true;
+    setOperationBusy(true);
+    cancelRecoveryTimer();
+    let quitting = false;
     try {
-      const res = await host.openDialog(currentPathRef.current);
-      if (res.cancelled) {
+      if (action.kind === "quit") {
+        await persistLibrary().catch(() => showToast("Could not save the shape library", 4000));
+        await clearSnapshot();
+        quitting = true;
+        host.forceQuit();
         return;
       }
-      if (!res.ok || !res.doc) {
-        showToast(res.error ?? "Open failed", 4000);
+      if (action.kind === "new" || action.kind === "import") {
+        await clearSnapshot();
+        mountScene(action.kind === "import" ? action.scene : null, null, null,
+          action.kind === "import" ? "imported" : "clean");
         return;
       }
-      applyLoadedDoc(res.doc);
-      if (res.recent) {
-        setRecent(res.recent);
+      const result = action.kind === "open"
+        ? await host.openDialog(currentPathRef.current)
+        : await host.openPath(action.path);
+      if ("cancelled" in result && result.cancelled) {
+        return;
       }
-      setRecoveryPrompt(null);
-      void host.clearRecovery().catch(() => {});
+      if (!result.ok || !result.doc) {
+        showToast(result.error ?? "Open failed", 4000);
+        return;
+      }
+      const scene = parseSceneJson(result.doc.content);
+      await clearSnapshot();
+      mountScene(scene, result.doc.path, result.doc.hash, "clean");
+      if (result.recent) {
+        setRecent(result.recent);
+      }
     } catch (err) {
-      showToast(`Open failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
+      showToast(`Could not complete action: ${err instanceof Error ? err.message : String(err)}`, 4000);
     } finally {
-      busyRef.current = false;
+      if (!quitting) {
+        setOperationBusy(false);
+        scheduleRecovery();
+      }
     }
-  }, [applyLoadedDoc, showToast]);
+  }, [cancelRecoveryTimer, clearSnapshot, mountScene, persistLibrary, scheduleRecovery, setOperationBusy, showToast]);
 
-  const openRecentFlow = useCallback(
-    async (filePath: string) => {
-      if (busyRef.current) {
-        return;
-      }
-      busyRef.current = true;
-      try {
-        const res = await host.openPath(filePath);
-        if (!res.ok || !res.doc) {
-          showToast(res.error ?? "Open failed", 4000);
-          return;
-        }
-        applyLoadedDoc(res.doc);
-        if (res.recent) {
-          setRecent(res.recent);
-        }
-        setRecoveryPrompt(null);
-        void host.clearRecovery().catch(() => {});
-      } catch (err) {
-        showToast(`Open failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
-      } finally {
-        busyRef.current = false;
-      }
-    },
-    [applyLoadedDoc, showToast],
-  );
-
-  const runAction = useCallback(
-    (action: PendingAction) => {
-      switch (action.kind) {
-        case "new":
-          resetToNew();
-          break;
-        case "open":
-          void openDialogFlow();
-          break;
-        case "open-recent":
-          void openRecentFlow(action.path);
-          break;
-        case "quit":
-          host.forceQuit();
-          break;
-      }
-    },
-    [openDialogFlow, openRecentFlow, resetToNew],
-  );
-
-  const requestAction = useCallback(
-    (action: PendingAction) => {
-      if (dirtyRef.current) {
-        setPendingAction(action);
+  const requestAction = useCallback((action: PendingAction) => {
+    if (busyRef.current) {
+      if (action.kind === "quit") {
+        closeAfterBusyRef.current = true;
       } else {
-        runAction(action);
+        showToast("Please wait for the current operation to finish");
       }
-    },
-    [runAction],
-  );
+      return;
+    }
+    if (recoveryBlockedRef.current || !initializedRef.current) {
+      if (action.kind === "quit") {
+        host.forceQuit();
+      }
+      return;
+    }
+    if (pendingAction) {
+      return;
+    }
+    if (apiRef.current) {
+      trackSnapshot(readScene(apiRef.current).snapshot);
+    }
+    if (dirtyRef.current) {
+      setPendingAction(action);
+    } else {
+      void runAction(action);
+    }
+  }, [pendingAction, runAction, showToast, trackSnapshot]);
 
-  // Sync maximize state and OS close requests (Alt+F4, GNOME Overview, titlebar X).
   useEffect(() => {
     void host.isMaximized().then(setMaximized);
     const unsubMax = host.onMaximizedChanged(setMaximized);
-    const unsubClose = host.onCloseRequested(() => {
-      if (dirtyRef.current) {
-        setPendingAction({ kind: "quit" });
-      } else {
-        host.forceQuit();
-      }
-    });
+    const unsubOpen = host.onOpenRequested((path) => setIncomingPaths((paths) => [...paths, path]));
+    host.rendererReady();
     return () => {
       unsubMax();
-      unsubClose();
+      unsubOpen();
     };
   }, []);
 
-  // Boot from Electron main process once.
+  useEffect(() => host.onCloseRequested(() => requestAction({ kind: "quit" })), [requestAction]);
+
+  useEffect(() => {
+    if (!busy && closeAfterBusyRef.current) {
+      closeAfterBusyRef.current = false;
+      requestAction({ kind: "quit" });
+    } else if (initialized && !busy && !pendingAction && !recoveryPrompt && incomingPaths.length > 0) {
+      setIncomingPaths((paths) => paths.slice(1));
+      requestAction({ kind: "open-recent", path: incomingPaths[0] });
+    }
+  }, [busy, incomingPaths, initialized, pendingAction, recoveryPrompt, requestAction]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -411,35 +458,27 @@ function App() {
         setRecent(data.recent ?? []);
         if (data.library) {
           try {
-            const parsedLib = JSON.parse(data.library);
-            const items = restoreLibraryItems(parsedLib.libraryItems ?? parsedLib, "published");
-            setInitialLibrary(items);
+            const parsed = JSON.parse(data.library);
+            pendingLibraryRef.current = restoreLibraryItems(parsed.libraryItems ?? parsed, "published");
           } catch {
-            // ignore corrupted local library cache
+            // A corrupted library should not prevent startup.
           }
         }
+        if (data.recovery) {
+          recoveryBlockedRef.current = true;
+          setRecoveryPrompt(data.recovery);
+        }
+        if (data.openError) {
+          showToast(data.openError, 4500);
+        }
         if (data.doc) {
-          const restored = parseSceneJson(data.doc.content);
-          currentPathRef.current = data.doc.path;
-          currentHashRef.current = data.doc.hash;
-          const version = getSceneVersion(restored.elements);
-          savedVersionRef.current = version;
-          recoveryVersionRef.current = version;
-          dirtyRef.current = false;
-          elementsRef.current = restored.elements as readonly OrderedExcalidrawElement[];
-          filesRef.current = restored.files;
-          syncTheme(restored.appState.theme === "light" ? "light" : "dark");
-          setInitialScene(restored);
+          mountScene(parseSceneJson(data.doc.content), data.doc.path, data.doc.hash, "clean");
         } else {
-          if (data.openError) {
-            showToast(data.openError, 4500);
-          }
-          if (data.recovery) {
-            setRecoveryPrompt(data.recovery);
-          }
+          mountScene(null, null, null, "clean");
         }
       } catch (err) {
         showToast(`Startup failed: ${String(err)}`, 5000);
+        mountScene(null, null, null, "clean");
       } finally {
         if (!cancelled) {
           setReady(true);
@@ -447,149 +486,145 @@ function App() {
         }
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [showToast, syncTheme, syncTitle]);
+    return () => { cancelled = true; };
+  }, [mountScene, showToast, syncTitle]);
 
-  // Global keyboard shortcuts (capture phase so Excalidraw doesn't swallow Ctrl+S/O/N).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) {
         return;
       }
       const key = event.key.toLowerCase();
+      if (!["s", "o", "n"].includes(key)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
       if (key === "s") {
-        event.preventDefault();
-        event.stopPropagation();
         void saveDocumentFlow(event.shiftKey);
-      } else if (key === "o") {
-        event.preventDefault();
-        event.stopPropagation();
-        requestAction({ kind: "open" });
-      } else if (key === "n") {
-        event.preventDefault();
-        event.stopPropagation();
-        requestAction({ kind: "new" });
+      } else {
+        requestAction({ kind: key === "o" ? "open" : "new" });
       }
     };
-    const onPointerDown = () => {
-      pointerDownRef.current = true;
-    };
-    const onPointerUp = () => {
-      pointerDownRef.current = false;
-    };
+    const onPointerDown = () => { pointerDownRef.current = true; };
+    const onPointerUp = () => { pointerDownRef.current = false; };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("pointerup", onPointerUp, true);
     window.addEventListener("pointercancel", onPointerUp, true);
+    window.addEventListener("blur", onPointerUp);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("pointerup", onPointerUp, true);
       window.removeEventListener("pointercancel", onPointerUp, true);
+      window.removeEventListener("blur", onPointerUp);
     };
   }, [requestAction, saveDocumentFlow]);
-
-  // Hot-path change callback: zero React setState, O(1) skip on pure pan/zoom/selection.
-  const handleChange = useCallback(
-    (
-      elements: readonly OrderedExcalidrawElement[],
-      appState: AppState,
-      files: BinaryFiles,
-    ) => {
-      appStateRef.current = appState;
-      filesRef.current = files;
-
-      const theme = appState.theme === "dark" ? "dark" : "light";
-      if (theme !== themeRef.current) {
-        syncTheme(theme);
-      }
-
-      if (elements === elementsRef.current) {
-        return;
-      }
-      elementsRef.current = elements;
-
-      const version = getSceneVersion(elements);
-      latestVersionRef.current = version;
-      const isDirty = version !== savedVersionRef.current;
-      if (isDirty !== dirtyRef.current) {
-        dirtyRef.current = isDirty;
-        syncTitle();
-      }
-      if (isDirty && version !== recoveryVersionRef.current) {
-        scheduleRecovery();
-      }
-    },
-    [scheduleRecovery, syncTheme, syncTitle],
-  );
-
-  const handleLibraryChange = useCallback((items: LibraryItems) => {
-    pendingLibraryRef.current = items;
-    if (libraryTimerRef.current !== null) {
-      window.clearTimeout(libraryTimerRef.current);
-    }
-    libraryTimerRef.current = window.setTimeout(() => {
-      libraryTimerRef.current = null;
-      const latest = pendingLibraryRef.current;
-      if (!latest) {
-        return;
-      }
-      void host
-        .saveLibrary(
-          JSON.stringify({
-            type: "excalidrawlib",
-            version: 2,
-            libraryItems: latest,
-          }),
-        )
-        .catch(() => {});
-    }, 500);
-  }, []);
 
   const restoreRecovered = useCallback(() => {
     if (!recoveryPrompt) {
       return;
     }
     try {
-      const restored = parseSceneJson(recoveryPrompt.content);
-      currentPathRef.current = recoveryPrompt.sourcePath;
-      currentHashRef.current = null;
-      savedVersionRef.current = -1;
-      dirtyRef.current = true;
-      elementsRef.current = restored.elements as readonly OrderedExcalidrawElement[];
-      filesRef.current = restored.files;
-      syncTheme(restored.appState.theme === "dark" ? "dark" : "light");
-      syncTitle();
-
-      const api = apiRef.current;
-      if (api) {
-        api.resetScene();
-        if (restored.files && Object.keys(restored.files).length > 0) {
-          api.addFiles(Object.values(restored.files));
-        }
-        api.updateScene({
-          elements: restored.elements,
-          appState: restored.appState,
-        });
-        api.scrollToContent(restored.elements, { fitToViewport: true });
-      }
+      const scene = parseSceneJson(recoveryPrompt.content);
+      recoveryBlockedRef.current = false;
+      setRecoveryPrompt(null);
+      mountScene(scene, recoveryPrompt.sourcePath, recoveryPrompt.sourceHash, "recovered");
       showToast("Recovered unsaved drawing");
     } catch {
       showToast("Failed to restore recovery snapshot", 4000);
-    } finally {
-      setRecoveryPrompt(null);
     }
-  }, [recoveryPrompt, showToast, syncTheme, syncTitle]);
+  }, [mountScene, recoveryPrompt, showToast]);
 
-  const discardRecovered = useCallback(() => {
-    setRecoveryPrompt(null);
-    void host.clearRecovery().catch(() => {});
-  }, []);
+  const discardRecovered = useCallback(async () => {
+    if (busyRef.current) {
+      return;
+    }
+    setOperationBusy(true);
+    try {
+      await clearSnapshot();
+      recoveryBlockedRef.current = false;
+      setRecoveryPrompt(null);
+    } catch {
+      showToast("Could not discard the recovery snapshot", 4000);
+    } finally {
+      setOperationBusy(false);
+    }
+  }, [clearSnapshot, setOperationBusy, showToast]);
+
+  const handleDrop = useCallback(async (event: ReactDragEvent<HTMLElement>) => {
+    if (replayedDropsRef.current.has(event.nativeEvent)) {
+      return;
+    }
+    const file = event.dataTransfer.files[0];
+    if (!file) {
+      return;
+    }
+    const drawing = /\.excalidraw$/i.test(file.name);
+    const embeddedImage = /\.(png|svg)$/i.test(file.name) || /image\/(png|svg\+xml)/.test(file.type);
+    if (!drawing && !embeddedImage && file.type.startsWith("image/")) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (busyRef.current || recoveryBlockedRef.current || pendingAction) {
+      return;
+    }
+    if (drawing) {
+      try {
+        const path = host.pathForFile(file);
+        if (path) {
+          requestAction({ kind: "open-recent", path });
+        } else {
+          setOperationBusy(true);
+          let scene: Scene;
+          try {
+            scene = parseSceneJson(await file.text());
+          } finally {
+            setOperationBusy(false);
+            scheduleRecovery();
+          }
+          requestAction({ kind: "import", scene });
+        }
+      } catch (err) {
+        showToast(`Open failed: ${String(err)}`, 4000);
+      }
+      return;
+    }
+    // PNG/SVG exports may contain a complete embedded scene. Detect these
+    // before allowing Excalidraw's internal drop handler to replace the canvas.
+    const target = event.target;
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(file);
+    const replay = new DragEvent("drop", {
+      bubbles: true, cancelable: true, dataTransfer,
+      clientX: event.clientX, clientY: event.clientY,
+    });
+    setOperationBusy(true);
+    cancelRecoveryTimer();
+    let imported: Scene | null = null;
+    try {
+      const imageType = /\.png$/i.test(file.name) ? "image/png"
+        : /\.svg$/i.test(file.name) ? "image/svg+xml" : file.type;
+      const input = imageType === file.type ? file : new File([file], file.name, { type: imageType });
+      imported = await loadFromBlob(input, null, null);
+    } catch {
+      // Ordinary images and library JSON are handled by Excalidraw itself.
+    } finally {
+      setOperationBusy(false);
+      scheduleRecovery();
+    }
+    if (imported) {
+      requestAction({ kind: "import", scene: imported });
+    } else {
+      replayedDropsRef.current.add(replay);
+      target.dispatchEvent(replay);
+    }
+  }, [cancelRecoveryTimer, pendingAction, requestAction, scheduleRecovery, setOperationBusy, showToast]);
 
   return (
-    <div ref={rootRef} className="drawium-root" data-shell-theme="dark">
+    <div ref={rootRef} className="drawium-root" data-shell-theme={themeRef.current}>
       <header
         className="drawium-titlebar"
         onDoubleClick={(event) => {
@@ -618,7 +653,7 @@ function App() {
           </span>
           <span
             ref={dirtyDotRef}
-            className="drawium-dirty-dot"
+            className={`drawium-dirty-dot${dirtyRef.current ? " visible" : ""}`}
             title="Unsaved changes"
           />
         </div>
@@ -664,26 +699,41 @@ function App() {
         </div>
       </header>
 
-      <main className="drawium-canvas-host">
+      <main
+        className="drawium-canvas-host"
+        inert={busy || Boolean(recoveryPrompt) || Boolean(pendingAction)}
+        onDropCapture={(event) => void handleDrop(event)}
+      >
         {!ready ? (
           <div className="drawium-loading">Loading Drawium…</div>
         ) : (
           <Excalidraw
+            key={session.id}
             excalidrawAPI={(api) => {
-              apiRef.current = api;
+              if (session.id === sceneIdRef.current) {
+                apiRef.current = api;
+              }
             }}
             initialData={{
-              elements: initialScene?.elements,
+              elements: session.scene?.elements,
               appState: {
-                ...(initialScene?.appState ?? {}),
-                theme: initialScene?.appState?.theme === "light" ? "light" : "dark",
+                ...(session.scene?.appState ?? {}),
+                theme: session.scene?.appState?.theme === "light" ? "light" : "dark",
               },
-              files: initialScene?.files,
-              libraryItems: initialLibrary,
-              scrollToContent: Boolean(initialScene?.elements?.length),
+              files: session.scene?.files,
+              libraryItems: session.library,
+              scrollToContent: Boolean(session.scene?.elements?.length),
             }}
-            onChange={handleChange}
-            onLibraryChange={handleLibraryChange}
+            onChange={(elements, appState, files) => {
+              if (session.id === sceneIdRef.current) {
+                handleChange(elements, appState, files);
+              }
+            }}
+            onLibraryChange={(items) => {
+              if (session.id === sceneIdRef.current) {
+                handleLibraryChange(items);
+              }
+            }}
             aiEnabled={false}
             handleKeyboardGlobally={false}
           >
@@ -737,10 +787,10 @@ function App() {
             Unsaved drawing recovered
             {recoveryPrompt.sourcePath ? ` (${baseName(recoveryPrompt.sourcePath)})` : ""}.
           </span>
-          <button className="primary" onClick={restoreRecovered}>
+          <button className="primary" disabled={busy} onClick={restoreRecovered}>
             Restore
           </button>
-          <button onClick={discardRecovered}>Discard</button>
+          <button disabled={busy} onClick={() => void discardRecovered()}>Discard</button>
         </div>
       )}
 
@@ -753,7 +803,7 @@ function App() {
             onClick={() => {
               const action = pendingAction;
               setPendingAction(null);
-              runAction(action);
+              void runAction(action);
             }}
           >
             Discard changes

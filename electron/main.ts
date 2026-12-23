@@ -90,10 +90,10 @@ function resolveBuildDirs(): { webRoot: string; preloadPath: string } {
 let webRoot = "";
 let preloadPath = "";
 
-function extractCliFile(argv: string[]): string | null {
+function extractCliFile(argv: string[], workingDirectory = process.cwd()): string | null {
   for (const arg of argv.slice(app.isPackaged ? 1 : 2)) {
     if (!arg.startsWith("-") && arg.toLowerCase().endsWith(".excalidraw")) {
-      return resolve(arg);
+      return resolve(workingDirectory, arg);
     }
   }
   return null;
@@ -102,6 +102,8 @@ function extractCliFile(argv: string[]): string | null {
 const initialCliPath = extractCliFile(process.argv);
 let mainWindow: BrowserWindow | null = null;
 let allowClose = false;
+let rendererReady = false;
+const pendingOpenPaths: string[] = [];
 
 function formatError(err: unknown): { error: string; conflict?: boolean } {
   if (err instanceof ConflictError) {
@@ -170,10 +172,17 @@ function registerIpc(): void {
     return {
       doc,
       openError,
-      recovery: doc ? null : loadRecovery(paths),
+      recovery: loadRecovery(paths),
       recent: loadRecentFiles(paths),
       library: loadLibrary(paths),
     };
+  });
+
+  ipcMain.on("drawium:renderer-ready", () => {
+    rendererReady = true;
+    for (const path of pendingOpenPaths.splice(0)) {
+      mainWindow?.webContents.send("drawium:open-requested", path);
+    }
   });
 
   ipcMain.handle("drawium:open-path", async (_event, filePath: string) => {
@@ -224,6 +233,9 @@ function registerIpc(): void {
     "drawium:save",
     async (_event, payload: { path: string; content: string; expectedHash: string | null }) => {
       try {
+        if (!payload.expectedHash) {
+          throw new ConflictError("The original drawing is unknown. Use Save As to save your edits.");
+        }
         const meta = await saveDocumentAsync(
           payload.path,
           payload.content,
@@ -288,9 +300,9 @@ function registerIpc(): void {
 
   ipcMain.handle(
     "drawium:recovery-save",
-    async (_event, payload: { content: string; sourcePath: string | null }) => {
+    async (_event, payload: { content: string; sourcePath: string | null; sourceHash: string | null }) => {
       try {
-        await saveRecoveryAsync(paths, payload.content, payload.sourcePath);
+        await saveRecoveryAsync(paths, payload.content, payload.sourcePath, payload.sourceHash);
         return { ok: true };
       } catch {
         return { ok: false };
@@ -299,8 +311,7 @@ function registerIpc(): void {
   );
 
   ipcMain.handle("drawium:recovery-clear", () => {
-    clearRecovery(paths);
-    return { ok: true };
+    return { ok: clearRecovery(paths) };
   });
 
   ipcMain.handle("drawium:library-save", async (_event, content: string) => {
@@ -369,13 +380,18 @@ function createWindow(): void {
     },
   });
 
-  mainWindow.webContents.on("did-fail-load", (_event, code, description, url) => {
+  mainWindow.webContents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
+    if (isMainFrame) {
+      rendererReady = false;
+    }
     console.error(`[drawium] did-fail-load (${code}) ${description}: ${url}`);
   });
   mainWindow.webContents.on("preload-error", (_event, path, error) => {
+    rendererReady = false;
     console.error(`[drawium] preload-error in ${path}:`, error);
   });
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    rendererReady = false;
     console.error("[drawium] render-process-gone:", details);
   });
   mainWindow.webContents.on("console-message", (details) => {
@@ -399,7 +415,7 @@ function createWindow(): void {
   });
 
   mainWindow.on("close", (event) => {
-    if (!allowClose && mainWindow) {
+    if (!allowClose && rendererReady && mainWindow && !mainWindow.webContents.isCrashed()) {
       event.preventDefault();
       mainWindow.webContents.send("drawium:close-requested");
     }
@@ -421,23 +437,46 @@ function createWindow(): void {
 }
 
 app.setName("drawium");
-app.whenReady().then(() => {
-  const dirs = resolveBuildDirs();
-  webRoot = dirs.webRoot;
-  preloadPath = dirs.preloadPath;
-  if (!existsSync(join(webRoot, "index.html")) || !existsSync(preloadPath)) {
-    console.error(`[drawium] Missing build artifacts: webRoot=${webRoot}, preload=${preloadPath}`);
-  }
-  if (process.env.DRAWIUM_GPU_INFO === "1") {
-    app.on("gpu-info-update", () => {
-      console.log("[drawium-gpu]", app.getGPUFeatureStatus());
-    });
-    void app.getGPUInfo("complete").catch(() => {});
-  }
-  registerProtocol();
-  registerIpc();
-  createWindow();
-});
+const primaryInstance = app.requestSingleInstanceLock({ path: initialCliPath });
+if (!primaryInstance) {
+  app.quit();
+} else {
+  app.on("second-instance", (_event, argv, cwd, additionalData) => {
+    const data = additionalData as { path?: string | null } | undefined;
+    const path = data?.path ?? extractCliFile(argv, cwd);
+    if (path) {
+      if (rendererReady && mainWindow) {
+        mainWindow.webContents.send("drawium:open-requested", path);
+      } else {
+        pendingOpenPaths.push(path);
+      }
+    }
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+  app.whenReady().then(() => {
+    const dirs = resolveBuildDirs();
+    webRoot = dirs.webRoot;
+    preloadPath = dirs.preloadPath;
+    if (!existsSync(join(webRoot, "index.html")) || !existsSync(preloadPath)) {
+      console.error(`[drawium] Missing build artifacts: webRoot=${webRoot}, preload=${preloadPath}`);
+    }
+    if (process.env.DRAWIUM_GPU_INFO === "1") {
+      app.on("gpu-info-update", () => {
+        console.log("[drawium-gpu]", app.getGPUFeatureStatus());
+      });
+      void app.getGPUInfo("complete").catch(() => {});
+    }
+    registerProtocol();
+    registerIpc();
+    createWindow();
+  });
+}
 
 app.on("window-all-closed", () => {
   app.quit();

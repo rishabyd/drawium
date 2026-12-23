@@ -9,6 +9,7 @@ interface DrawiumDoc {
 interface DrawiumRecovery {
   content: string;
   sourcePath: string | null;
+  sourceHash: string | null;
   savedAt: number;
 }
 
@@ -66,6 +67,7 @@ interface DrawiumHost {
   saveRecovery(payload: {
     content: string;
     sourcePath: string | null;
+    sourceHash: string | null;
   }): Promise<{ ok: boolean }>;
   clearRecovery(): Promise<{ ok: boolean }>;
   saveLibrary(content: string): Promise<{ ok: boolean }>;
@@ -76,6 +78,9 @@ interface DrawiumHost {
   requestClose(): void;
   forceQuit(): void;
   isMaximized(): Promise<boolean>;
+  pathForFile(file: File): string;
+  rendererReady(): void;
+  onOpenRequested(callback: (path: string) => void): () => void;
   onMaximizedChanged(callback: (maximized: boolean) => void): () => void;
   onCloseRequested(callback: () => void): () => void;
 }

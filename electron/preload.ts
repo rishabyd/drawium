@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 const api = {
   init: () => ipcRenderer.invoke("drawium:init"),
@@ -9,7 +9,7 @@ const api = {
     ipcRenderer.invoke("drawium:save", payload),
   saveDialog: (payload: { suggestedPath: string | null; content: string }) =>
     ipcRenderer.invoke("drawium:dialog-save", payload),
-  saveRecovery: (payload: { content: string; sourcePath: string | null }) =>
+  saveRecovery: (payload: { content: string; sourcePath: string | null; sourceHash: string | null }) =>
     ipcRenderer.invoke("drawium:recovery-save", payload),
   clearRecovery: () => ipcRenderer.invoke("drawium:recovery-clear"),
   saveLibrary: (content: string) => ipcRenderer.invoke("drawium:library-save", content),
@@ -20,6 +20,13 @@ const api = {
   requestClose: () => ipcRenderer.send("drawium:win-close"),
   forceQuit: () => ipcRenderer.send("drawium:win-force-quit"),
   isMaximized: () => ipcRenderer.invoke("drawium:win-is-maximized") as Promise<boolean>,
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
+  rendererReady: () => ipcRenderer.send("drawium:renderer-ready"),
+  onOpenRequested: (callback: (path: string) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, path: string) => callback(path);
+    ipcRenderer.on("drawium:open-requested", listener);
+    return () => ipcRenderer.removeListener("drawium:open-requested", listener);
+  },
   onMaximizedChanged: (callback: (maximized: boolean) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, maximized: boolean) =>
       callback(maximized);
