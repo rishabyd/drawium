@@ -1,0 +1,45 @@
+{
+  "type": "excalidraw",
+  "version": 2,
+  "source": "https://excalidraw.com",
+  "elements": [
+    {
+      "id": "rectangle-example",
+      "type": "rectangle",
+      "x": 50, "y": 50, "width": 140, "height": 90, "angle": 0,
+      "strokeColor": "#1971c2", "backgroundColor": "#a5d8ff",
+      "fillStyle": "solid", "strokeWidth": 2, "strokeStyle": "solid",
+      "roughness": 1, "opacity": 100, "groupIds": [], "frameId": null,
+      "index": "a0", "roundness": {"type": 3}, "seed": 187126,
+      "version": 1, "versionNonce": 124123, "isDeleted": false,
+      "boundElements": [{"id": "label-example", "type": "text"}],
+      "updated": 1700000000000, "link": null, "locked": false,
+      "customData": {"externalId": "example"}
+    },
+    {
+      "id": "label-example", "type": "text", "containerId": "rectangle-example",
+      "x": 75, "y": 80, "width": 90, "height": 25,
+      "text": "Hello", "originalText": "Hello", "fontSize": 20, "fontFamily": 5,
+      "textAlign": "center", "verticalAlign": "middle", "lineHeight": 1.25,
+      "version": 2, "index": "a1", "isDeleted": false
+    },
+    {
+      "id": "image-example", "type": "image", "fileId": "sample-image",
+      "x": 300, "y": 50, "width": 64, "height": 64, "scale": [1, 1],
+      "crop": null, "status": "saved", "index": "a2", "isDeleted": false
+    },
+    {
+      "id": "future-example", "type": "unknown-future-element", "x": 10,
+      "y": 200, "width": 20, "height": 20, "futureProperty": [1, 2, 3], "index": "a3"
+    }
+  ],
+  "appState": {"viewBackgroundColor": "#ffffff", "gridSize": 20, "futureSetting": true},
+  "files": {
+    "sample-image": {
+      "id": "sample-image", "mimeType": "image/png",
+      "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2rkAAAAASUVORK5CYII=",
+      "created": 1700000000000
+    }
+  },
+  "customMetadata": {"preserve": true}
+}

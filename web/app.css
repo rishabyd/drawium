@@ -1,0 +1,258 @@
+:root {
+  --tb-height: 38px;
+  --tb-bg: #f7f7fa;
+  --tb-border: #e7e7ee;
+  --tb-fg: #2f2f38;
+  --tb-muted: #70707c;
+  --tb-btn-bg: rgba(0, 0, 0, 0.055);
+  --tb-btn-hover: rgba(0, 0, 0, 0.11);
+  --tb-btn-active: rgba(0, 0, 0, 0.16);
+  --tb-accent: #6965db;
+  --page-bg: #ffffff;
+}
+
+[data-shell-theme="dark"] {
+  --tb-bg: #1f1f24;
+  --tb-border: #2f2f37;
+  --tb-fg: #e7e7ee;
+  --tb-muted: #9898a6;
+  --tb-btn-bg: rgba(255, 255, 255, 0.075);
+  --tb-btn-hover: rgba(255, 255, 255, 0.13);
+  --tb-btn-active: rgba(255, 255, 255, 0.19);
+  --tb-accent: #8f8bf2;
+  --page-bg: #121212;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--page-bg);
+  font-family: "Cantarell", "Inter", system-ui, -apple-system, sans-serif;
+  user-select: none;
+}
+
+.excali-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--page-bg);
+}
+
+/* Custom Adwaita/GNOME-inspired frameless headerbar */
+.excali-titlebar {
+  position: relative;
+  height: var(--tb-height);
+  flex: 0 0 var(--tb-height);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 10px 0 12px;
+  background: var(--tb-bg);
+  border-bottom: 1px solid var(--tb-border);
+  color: var(--tb-fg);
+  -webkit-app-region: drag;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.excali-tb-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.excali-brand-badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--tb-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 18px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+.excali-brand-name {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--tb-muted);
+}
+
+.excali-tb-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 48vw;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--tb-fg);
+}
+
+.excali-doc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.excali-dirty-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--tb-accent);
+  flex: 0 0 7px;
+  opacity: 0;
+  transform: scale(0.5);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.excali-dirty-dot.visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.excali-tb-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.excali-win-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--tb-btn-bg);
+  color: var(--tb-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 110ms ease, transform 80ms ease;
+}
+
+.excali-win-btn:hover {
+  background: var(--tb-btn-hover);
+}
+
+.excali-win-btn:active {
+  background: var(--tb-btn-active);
+  transform: scale(0.94);
+}
+
+.excali-win-btn.close:hover {
+  background: rgba(224, 27, 36, 0.16);
+  color: #e01b24;
+}
+
+[data-shell-theme="dark"] .excali-win-btn.close:hover {
+  background: rgba(246, 97, 81, 0.24);
+  color: #ff7b6b;
+}
+
+.excali-canvas-host {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  user-select: text;
+}
+
+.excali-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--tb-muted);
+  font-size: 13px;
+}
+
+.excali-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(34, 34, 42, 0.94);
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+  max-width: 420px;
+}
+
+.excali-banner {
+  position: fixed;
+  top: calc(var(--tb-height) + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #fff4db;
+  color: #6b4714;
+  border: 1px solid #f0dcad;
+  font-size: 13px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+}
+
+[data-shell-theme="dark"] .excali-banner {
+  background: #2f2818;
+  color: #f5dfb0;
+  border-color: #574824;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.excali-banner button {
+  border: 1px solid #dec389;
+  background: #ffffff;
+  color: #34343b;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+[data-shell-theme="dark"] .excali-banner button {
+  border-color: #63532d;
+  background: #25252b;
+  color: #e7e7ee;
+}
+
+.excali-banner button:hover {
+  background: #f5f4fb;
+}
+
+[data-shell-theme="dark"] .excali-banner button:hover {
+  background: #33333c;
+}
+
+.excali-banner button.primary {
+  background: #6965db;
+  color: #ffffff;
+  border-color: #6965db;
+}
+
+.excali-banner button.primary:hover {
+  background: #5b57cf;
+}
