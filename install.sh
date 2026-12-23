@@ -3,7 +3,6 @@ set -eu
 
 REPO="${DRAWIUM_REPO:-rishabyd/drawium}"
 REQUESTED_VERSION="${DRAWIUM_VERSION:-latest}"
-NO_CJK="${DRAWIUM_NO_CJK:-0}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 INSTALL_DIR="${DRAWIUM_INSTALL_DIR:-$DATA_HOME/drawium/app}"
 BIN_DIR="${DRAWIUM_BIN_DIR:-$HOME/.local/bin}"
@@ -21,14 +20,12 @@ Usage:
 
 Options:
   --version <ver>   Install a specific version (e.g. 0.0.1 or v0.0.1)
-  --no-cjk          Install the smaller *-no-cjk.tar.xz build (no Xiaolai CJK font)
   --uninstall       Remove Drawium binary, launcher, and desktop entries
   -h, --help        Show this help text
 
 Environment overrides:
   DRAWIUM_REPO         GitHub owner/repo (default: rishabyd/drawium)
   DRAWIUM_VERSION      Version or "latest" (default: latest)
-  DRAWIUM_NO_CJK       Set to 1 to skip the CJK font build
   DRAWIUM_INSTALL_DIR  Install directory (default: ~/.local/share/drawium/app)
   DRAWIUM_BIN_DIR      Launcher directory (default: ~/.local/bin)
 EOF
@@ -46,10 +43,6 @@ while [ $# -gt 0 ]; do
       ;;
     --version=*)
       REQUESTED_VERSION="${1#--version=}"
-      shift
-      ;;
-    --no-cjk)
-      NO_CJK=1
       shift
       ;;
     --uninstall)
@@ -141,12 +134,7 @@ else
   esac
 fi
 
-SUFFIX=""
-if [ "$NO_CJK" = "1" ]; then
-  SUFFIX="-no-cjk"
-fi
-
-ARCHIVE="drawium-${VERSION}-${PLATFORM}${SUFFIX}.tar.xz"
+ARCHIVE="drawium-${VERSION}-${PLATFORM}.tar.xz"
 BASE_URL="${DRAWIUM_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download/$TAG}"
 ARCHIVE_URL="${BASE_URL}/${ARCHIVE}"
 CHECKSUM_URL="${ARCHIVE_URL}.sha256"

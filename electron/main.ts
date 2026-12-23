@@ -429,7 +429,10 @@ app.whenReady().then(() => {
     console.error(`[drawium] Missing build artifacts: webRoot=${webRoot}, preload=${preloadPath}`);
   }
   if (process.env.DRAWIUM_GPU_INFO === "1") {
-    console.log("[drawium-gpu]", app.getGPUFeatureStatus());
+    app.on("gpu-info-update", () => {
+      console.log("[drawium-gpu]", app.getGPUFeatureStatus());
+    });
+    void app.getGPUInfo("complete").catch(() => {});
   }
   registerProtocol();
   registerIpc();

@@ -52,11 +52,8 @@ jobs:
           bun run typecheck
           bun test
 
-      - name: Package full release (.tar.xz)
+      - name: Package release (.tar.xz)
         run: bun run package
-
-      - name: Package no-cjk release (-no-cjk.tar.xz)
-        run: bun run package -- --no-cjk
 
       - name: Verify checksums
         run: |

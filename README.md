@@ -8,7 +8,7 @@ A fast, offline Excalidraw desktop editor for Linux GNOME/Wayland powered by **E
 curl -fsSL https://raw.githubusercontent.com/rishabyd/drawium/main/install.sh | sh
 ```
 
-Options (via `sh -s --`): `--version 0.0.1`, `--no-cjk` (smaller build without the Xiaolai CJK font), `--uninstall`.
+Options (via `sh -s --`): `--version 0.0.1`, `--uninstall`.
 
 ## Features
 
