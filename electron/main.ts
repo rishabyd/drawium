@@ -1,4 +1,5 @@
 import { BrowserWindow, Menu, app, dialog, ipcMain, protocol } from "electron";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
@@ -512,9 +513,44 @@ function createWindow(): void {
   void mainWindow.loadURL("drawium://app/");
 }
 
+function runMaintenance(command: "update" | "uninstall"): number {
+  if (!app.isPackaged) {
+    console.error(`[drawium] ${command} is available in the packaged app.`);
+    return 1;
+  }
+  const installDir = dirname(process.execPath);
+  const script = join(installDir, `${command}.sh`);
+  const args = command === "update" ? [script, "update"] : [script];
+  const result = spawnSync("sh", args, {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      XDG_DATA_HOME: process.env.DRAWIUM_INSTALLED_DATA_HOME ?? process.env.XDG_DATA_HOME,
+      DRAWIUM_REPO: process.env.DRAWIUM_REPO ?? process.env.DRAWIUM_INSTALLED_REPO,
+      DRAWIUM_INSTALL_DIR: installDir,
+      DRAWIUM_CURRENT_VERSION: app.getVersion(),
+    },
+  });
+  if (result.error) {
+    console.error(`[drawium] ${result.error.message}`);
+  }
+  return result.status ?? 1;
+}
+
 app.setName("drawium");
+const command = process.argv[app.isPackaged ? 1 : 2];
 const primaryInstance = app.requestSingleInstanceLock({ paths: initialCliPaths });
-if (!primaryInstance) {
+if (command === "update" || command === "uninstall") {
+  if (!primaryInstance) {
+    console.error(`[drawium] Quit Drawium before running drawium ${command}.`);
+    app.exit(1);
+  } else if (process.argv.length !== (app.isPackaged ? 2 : 3)) {
+    console.error(`Usage: drawium ${command}`);
+    app.exit(1);
+  } else {
+    app.exit(runMaintenance(command));
+  }
+} else if (!primaryInstance) {
   app.quit();
 } else {
   app.on("second-instance", (_event, argv, cwd, additionalData) => {

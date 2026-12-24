@@ -20,16 +20,18 @@ curl -fsSL https://raw.githubusercontent.com/rishabyd/drawium/main/install.sh | 
 
 ## Update
 
-Quit Drawium and run the installer again. It installs the latest release and keeps your local data.
+Quit Drawium, then run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rishabyd/drawium/main/install.sh | sh
+drawium update
 ```
+
+For older versions, run the install command once to get the new subcommand.
 
 ## Uninstall
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rishabyd/drawium/main/uninstall.sh | sh
+drawium uninstall
 ```
 
-Uninstalling preserves drawings, settings, shape libraries, and recovery data.
+Uninstalling preserves drawings, settings, shape libraries, and recovery data. Older releases can use the [uninstall script](uninstall.sh).

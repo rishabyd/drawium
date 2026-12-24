@@ -9,6 +9,7 @@ BIN_DIR="${DRAWIUM_BIN_DIR:-$HOME/.local/bin}"
 APPS_DIR="$DATA_HOME/applications"
 MIME_DIR="$DATA_HOME/mime"
 UNINSTALL=0
+UPDATE=0
 
 usage() {
   cat <<'EOF'
@@ -33,6 +34,10 @@ EOF
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    update)
+      UPDATE=1
+      shift
+      ;;
     --version)
       if [ $# -lt 2 ]; then
         echo "Error: --version requires a value." >&2
@@ -60,6 +65,10 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+if [ "$UPDATE" -eq 1 ]; then
+  REQUESTED_VERSION=latest
+fi
 
 if [ "$UNINSTALL" -eq 1 ]; then
   if [ -f "$INSTALL_DIR/uninstall.sh" ]; then
@@ -137,20 +146,31 @@ else
   esac
 fi
 
+if [ "$UPDATE" -eq 1 ] && [ "$VERSION" = "${DRAWIUM_CURRENT_VERSION:-}" ]; then
+  echo "Drawium $VERSION is already up to date."
+  exit 0
+fi
+
 ARCHIVE="drawium-${VERSION}-${PLATFORM}.tar.xz"
 BASE_URL="${DRAWIUM_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download/$TAG}"
 ARCHIVE_URL="${BASE_URL}/${ARCHIVE}"
 CHECKSUM_URL="${ARCHIVE_URL}.sha256"
 
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/drawium-install.XXXXXX")"
+mkdir -p "$(dirname "$INSTALL_DIR")"
+TMP_DIR="$(mktemp -d "$(dirname "$INSTALL_DIR")/.drawium-install.XXXXXX")"
 OLD_DIR=""
 cleanup() {
-  rm -rf "$TMP_DIR"
   if [ -n "$OLD_DIR" ] && [ -d "$OLD_DIR" ] && [ ! -d "$INSTALL_DIR" ]; then
-    mv "$OLD_DIR" "$INSTALL_DIR" || true
+    if ! mv "$OLD_DIR" "$INSTALL_DIR"; then
+      echo "Error: previous installation is still available at $OLD_DIR." >&2
+      return
+    fi
   fi
+  rm -rf "$TMP_DIR"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "Downloading $ARCHIVE..."
 curl -fL --progress-bar "$ARCHIVE_URL" -o "$TMP_DIR/$ARCHIVE" || {
@@ -180,21 +200,22 @@ if [ ! -x "$TMP_DIR/extract/drawium" ]; then
   exit 1
 fi
 
-mkdir -p "$(dirname "$INSTALL_DIR")" "$BIN_DIR" "$APPS_DIR" "$MIME_DIR/packages"
+mkdir -p "$BIN_DIR" "$APPS_DIR" "$MIME_DIR/packages"
 if [ -d "$INSTALL_DIR" ]; then
-  OLD_DIR="${INSTALL_DIR}.old.$$"
-  rm -rf "$OLD_DIR"
+  OLD_DIR="$TMP_DIR/previous"
   mv "$INSTALL_DIR" "$OLD_DIR"
 fi
-mv "$TMP_DIR/extract" "$INSTALL_DIR"
-if [ -n "$OLD_DIR" ]; then
-  rm -rf "$OLD_DIR"
-  OLD_DIR=""
-fi
+mv -T "$TMP_DIR/extract" "$INSTALL_DIR"
 
+shell_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
 cat > "$BIN_DIR/drawium" <<EOF
 #!/bin/sh
-exec "$INSTALL_DIR/drawium" "\$@"
+export DRAWIUM_BIN_DIR=$(shell_quote "$BIN_DIR")
+export DRAWIUM_INSTALLED_DATA_HOME=$(shell_quote "$DATA_HOME")
+export DRAWIUM_INSTALLED_REPO=$(shell_quote "$REPO")
+exec $(shell_quote "$INSTALL_DIR/drawium") "\$@"
 EOF
 chmod 755 "$BIN_DIR/drawium"
 

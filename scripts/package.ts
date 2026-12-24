@@ -235,7 +235,7 @@ BIN_DIR="\${DRAWIUM_BIN_DIR:-$HOME/.local/bin}"
 
 mkdir -p "$BIN_DIR" "$DATA_HOME/applications" "$DATA_HOME/mime/packages"
 
-printf '#!/usr/bin/env bash\\nexec %q %s\\n' "$dir/drawium" '"$@"' > "$BIN_DIR/drawium"
+printf '#!/usr/bin/env bash\\nexport DRAWIUM_BIN_DIR=%q\\nexport DRAWIUM_INSTALLED_DATA_HOME=%q\\nexec %q %s\\n' "$BIN_DIR" "$DATA_HOME" "$dir/drawium" '"$@"' > "$BIN_DIR/drawium"
 chmod 755 "$BIN_DIR/drawium"
 
 cat > "$DATA_HOME/mime/packages/drawium.xml" <<'EOF'
@@ -278,6 +278,8 @@ chmodSync(installScriptPath, 0o755);
 const uninstallScriptPath = join(stageDir, "uninstall.sh");
 cpSync(join(root, "uninstall.sh"), uninstallScriptPath);
 chmodSync(uninstallScriptPath, 0o755);
+
+cpSync(join(root, "install.sh"), join(stageDir, "update.sh"));
 
 const compressorCmd =
   codec === "xz"
