@@ -20,14 +20,14 @@ mkdirSync(buildElectronDir, { recursive: true });
 
 console.log("[2/3] Bundling offline Excalidraw frontend + fonts...");
 const webResult = await Bun.build({
-  entrypoints: [join(webDir, "main.tsx")],
+  entrypoints: [join(webDir, "main.tsx"), join(webDir, "editor.tsx")],
   outdir: buildWebDir,
   target: "browser",
   format: "esm",
   minify: true,
   splitting: true,
   naming: {
-    entry: "app.js",
+    entry: "[name].js",
     chunk: "chunks/[name]-[hash].js",
     asset: "assets/[name]-[hash].[ext]",
   },
@@ -51,6 +51,7 @@ const excalidrawCss = readFileSync(join(excalidrawProdDir, "index.css"), "utf8")
 const shellCss = readFileSync(join(webDir, "app.css"), "utf8");
 writeFileSync(join(buildWebDir, "app.css"), `${excalidrawCss}\n${shellCss}\n`, "utf8");
 cpSync(join(webDir, "index.html"), join(buildWebDir, "index.html"));
+cpSync(join(webDir, "editor.html"), join(buildWebDir, "editor.html"));
 
 const fontsSrc = join(excalidrawProdDir, "fonts");
 const fontsDst = join(buildWebDir, "assets", "fonts");

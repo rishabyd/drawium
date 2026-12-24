@@ -1,22 +1,32 @@
-import { BrowserWindow, app, dialog, ipcMain, protocol } from "electron";
+import { BrowserWindow, Menu, app, dialog, ipcMain, protocol } from "electron";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
+import { version } from "../package.json";
 import {
   ConflictError,
-  clearRecovery,
+  canonicalDocumentPath,
+  canonicalSavePath,
+  clearTabRecovery,
   isExcalidrawPath,
   loadLibrary,
   loadRecentFiles,
-  loadRecovery,
+  loadSession,
+  loadSettings,
+  loadTabRecoveries,
   normalizeSavePath,
   pushRecentFile,
   readDocumentAsync,
   saveDocumentAsync,
   saveLibraryAsync,
-  saveRecoveryAsync,
+  saveSessionAsync,
+  saveSettings,
+  saveTabRecoveryAsync,
+  validTabId,
   xdgPaths,
 } from "./fs";
+import type { WorkspaceSession } from "./fs";
+import type { DrawiumSettings } from "../settings";
 
 // Register privileged offline protocol before app is ready.
 protocol.registerSchemesAsPrivileged([
@@ -90,16 +100,17 @@ function resolveBuildDirs(): { webRoot: string; preloadPath: string } {
 let webRoot = "";
 let preloadPath = "";
 
-function extractCliFile(argv: string[], workingDirectory = process.cwd()): string | null {
+function extractCliFiles(argv: string[], workingDirectory = process.cwd()): string[] {
+  const files: string[] = [];
   for (const arg of argv.slice(app.isPackaged ? 1 : 2)) {
     if (!arg.startsWith("-") && arg.toLowerCase().endsWith(".excalidraw")) {
-      return resolve(workingDirectory, arg);
+      files.push(resolve(workingDirectory, arg));
     }
   }
-  return null;
+  return files;
 }
 
-const initialCliPath = extractCliFile(process.argv);
+const initialCliPaths = extractCliFiles(process.argv);
 let mainWindow: BrowserWindow | null = null;
 let allowClose = false;
 let rendererReady = false;
@@ -116,6 +127,9 @@ function registerProtocol(): void {
   const webRootPrefix = webRoot.endsWith(sep) ? webRoot : `${webRoot}${sep}`;
   protocol.handle("drawium", async (request) => {
     const url = new URL(request.url);
+    if (url.hostname !== "app") {
+      return new Response("Not found", { status: 404 });
+    }
     const reqPath = url.pathname === "/" ? "/index.html" : decodeURIComponent(url.pathname);
     const safeRel = normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, "");
     const target = resolve(webRoot, `.${safeRel.startsWith("/") ? safeRel : `/${safeRel}`}`);
@@ -143,11 +157,14 @@ function registerProtocol(): void {
       "Content-Type": mime,
       "X-Content-Type-Options": "nosniff",
       "Cache-Control":
-        ext === ".html" ? "no-store" : "public, max-age=31536000, immutable",
+        safeRel.startsWith("/chunks/") || safeRel.startsWith("/assets/")
+          ? "public, max-age=31536000, immutable" : "no-store",
     };
     if (ext === ".html") {
+      const editorFrame = target === join(webRoot, "editor.html");
       headers["Content-Security-Policy"] =
-        "default-src 'self' drawium:; script-src 'self' drawium: 'unsafe-inline' blob:; style-src 'self' drawium: 'unsafe-inline'; img-src 'self' drawium: data: blob:; font-src 'self' drawium: data:; worker-src 'self' drawium: blob:; connect-src 'self' drawium: blob: data:; frame-ancestors 'none';";
+        "default-src 'self' drawium:; script-src 'self' drawium: 'unsafe-inline' blob:; style-src 'self' drawium: 'unsafe-inline'; img-src 'self' drawium: data: blob:; font-src 'self' drawium: data:; worker-src 'self' drawium: blob:; connect-src 'self' drawium: blob: data:; " +
+        (editorFrame ? "frame-src 'self' drawium:; frame-ancestors 'self';" : "frame-src 'self'; frame-ancestors 'none';");
     }
     const buf = await readFile(target);
     return new Response(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), {
@@ -159,23 +176,61 @@ function registerProtocol(): void {
 
 function registerIpc(): void {
   ipcMain.handle("drawium:init", async () => {
-    let doc = null;
-    let openError: string | null = null;
-    if (initialCliPath) {
+    const docs = [];
+    const openErrors = [];
+    for (const path of initialCliPaths) {
       try {
-        doc = await readDocumentAsync(initialCliPath);
+        const doc = await readDocumentAsync(path);
+        docs.push(doc);
         pushRecentFile(paths, doc.path);
       } catch (err) {
-        openError = `Open failed: ${err instanceof Error ? err.message : String(err)}`;
+        openErrors.push(`Open failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    const session = loadSession(paths);
+    let recoveries: ReturnType<typeof loadTabRecoveries> = [];
+    try {
+      recoveries = loadTabRecoveries(paths);
+    } catch (err) {
+      openErrors.push(`Could not read recovery files: ${formatError(err).error}`);
+    }
     return {
-      doc,
-      openError,
-      recovery: loadRecovery(paths),
+      docs,
+      openErrors,
+      session: {
+        ...session,
+        tabs: session.tabs.map((tab) => ({
+          ...tab,
+          canonicalPath: tab.path ? canonicalDocumentPath(tab.path) : null,
+        })),
+      },
+      recoveries: recoveries.map((item) => ({
+        ...item,
+        canonicalPath: item.sourcePath ? canonicalDocumentPath(item.sourcePath) : null,
+      })),
       recent: loadRecentFiles(paths),
       library: loadLibrary(paths),
+      settings: loadSettings(paths),
+      appVersion: app.isPackaged ? app.getVersion() : version,
     };
+  });
+
+  ipcMain.handle("drawium:session-save", async (_event, session: WorkspaceSession) => {
+    try {
+      await saveSessionAsync(paths, session);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, ...formatError(err) };
+    }
+  });
+
+  ipcMain.handle("drawium:settings-save", async (_event, settings: DrawiumSettings) => {
+    try {
+      await saveSettings(paths, settings);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, ...formatError(err) };
+    }
   });
 
   ipcMain.on("drawium:renderer-ready", () => {
@@ -202,7 +257,7 @@ function registerIpc(): void {
       ? await dialog.showOpenDialog(mainWindow, {
           title: "Open Excalidraw drawing",
           defaultPath: startDir,
-          properties: ["openFile"],
+          properties: ["openFile", "multiSelections"],
           filters: [
             { name: "Excalidraw drawings", extensions: ["excalidraw"] },
             { name: "All files", extensions: ["*"] },
@@ -211,7 +266,7 @@ function registerIpc(): void {
       : await dialog.showOpenDialog({
           title: "Open Excalidraw drawing",
           defaultPath: startDir,
-          properties: ["openFile"],
+          properties: ["openFile", "multiSelections"],
           filters: [
             { name: "Excalidraw drawings", extensions: ["excalidraw"] },
             { name: "All files", extensions: ["*"] },
@@ -220,19 +275,27 @@ function registerIpc(): void {
     if (result.canceled || result.filePaths.length === 0) {
       return { ok: true, cancelled: true };
     }
-    try {
-      const doc = await readDocumentAsync(result.filePaths[0]);
-      const recent = pushRecentFile(paths, doc.path);
-      return { ok: true, cancelled: false, doc, recent };
-    } catch (err) {
-      return { ok: false, cancelled: false, ...formatError(err) };
+    const docs = [];
+    const errors = [];
+    for (const path of result.filePaths) {
+      try {
+        const doc = await readDocumentAsync(path);
+        docs.push(doc);
+        pushRecentFile(paths, doc.path);
+      } catch (err) {
+        errors.push(`${basename(path)}: ${formatError(err).error}`);
+      }
     }
+    return { ok: true, cancelled: false, docs, errors, recent: loadRecentFiles(paths) };
   });
 
   ipcMain.handle(
     "drawium:save",
-    async (_event, payload: { path: string; content: string; expectedHash: string | null }) => {
+    async (_event, payload: { tabId: string; path: string; content: string; expectedHash: string | null }) => {
       try {
+        if (!validTabId(payload.tabId)) {
+          throw new Error("Invalid drawing tab");
+        }
         if (!payload.expectedHash) {
           throw new ConflictError("The original drawing is unknown. Use Save As to save your edits.");
         }
@@ -243,7 +306,7 @@ function registerIpc(): void {
           false,
         );
         const recent = pushRecentFile(paths, meta.path);
-        clearRecovery(paths);
+        clearTabRecovery(paths, payload.tabId);
         return { ok: true, meta, recent };
       } catch (err) {
         return { ok: false, ...formatError(err) };
@@ -253,7 +316,10 @@ function registerIpc(): void {
 
   ipcMain.handle(
     "drawium:dialog-save",
-    async (_event, payload: { suggestedPath: string | null; content: string }) => {
+    async (_event, payload: { tabId: string; suggestedPath: string | null; suggestedName: string; content: string; otherPaths: string[] }) => {
+      if (!validTabId(payload.tabId)) {
+        return { ok: false, error: "Invalid drawing tab" };
+      }
       const defaultPath =
         payload.suggestedPath && isExcalidrawPath(payload.suggestedPath)
           ? payload.suggestedPath
@@ -261,7 +327,7 @@ function registerIpc(): void {
               payload.suggestedPath && existsSync(dirname(payload.suggestedPath))
                 ? dirname(payload.suggestedPath)
                 : homeDir,
-              payload.suggestedPath ? basename(payload.suggestedPath) : "Untitled.excalidraw",
+              payload.suggestedPath ? basename(payload.suggestedPath) : basename(payload.suggestedName || "Untitled.excalidraw"),
             );
       const result = mainWindow
         ? await dialog.showSaveDialog(mainWindow, {
@@ -288,9 +354,12 @@ function registerIpc(): void {
             error: "Choose the existing .excalidraw filename explicitly to replace it.",
           };
         }
+        if (payload.otherPaths.includes(canonicalSavePath(normalized))) {
+          throw new ConflictError("That drawing is already open in another tab.");
+        }
         const meta = await saveDocumentAsync(normalized, payload.content, null, true);
         const recent = pushRecentFile(paths, meta.path);
-        clearRecovery(paths);
+        clearTabRecovery(paths, payload.tabId);
         return { ok: true, cancelled: false, meta, recent };
       } catch (err) {
         return { ok: false, cancelled: false, ...formatError(err) };
@@ -300,9 +369,9 @@ function registerIpc(): void {
 
   ipcMain.handle(
     "drawium:recovery-save",
-    async (_event, payload: { content: string; sourcePath: string | null; sourceHash: string | null }) => {
+    async (_event, payload: { tabId: string; content: string; sourcePath: string | null; sourceHash: string | null }) => {
       try {
-        await saveRecoveryAsync(paths, payload.content, payload.sourcePath, payload.sourceHash);
+        await saveTabRecoveryAsync(paths, payload.tabId, payload.content, payload.sourcePath, payload.sourceHash);
         return { ok: true };
       } catch {
         return { ok: false };
@@ -310,8 +379,12 @@ function registerIpc(): void {
     },
   );
 
-  ipcMain.handle("drawium:recovery-clear", () => {
-    return { ok: clearRecovery(paths) };
+  ipcMain.handle("drawium:recovery-clear", (_event, tabId: string) => {
+    try {
+      return { ok: clearTabRecovery(paths, tabId) };
+    } catch (err) {
+      return { ok: false, ...formatError(err) };
+    }
   });
 
   ipcMain.handle("drawium:library-save", async (_event, content: string) => {
@@ -427,8 +500,11 @@ function createWindow(): void {
 
   // Never navigate away to external URLs inside the app window.
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("drawium://")) {
+  mainWindow.webContents.on("will-frame-navigate", (event) => {
+    const url = new URL(event.url);
+    const isLocal = url.protocol === "drawium:" && url.hostname === "app";
+    const isInline = url.href === "about:blank" || url.href === "about:srcdoc";
+    if (event.isMainFrame || (!isLocal && !isInline)) {
       event.preventDefault();
     }
   });
@@ -437,14 +513,16 @@ function createWindow(): void {
 }
 
 app.setName("drawium");
-const primaryInstance = app.requestSingleInstanceLock({ path: initialCliPath });
+const primaryInstance = app.requestSingleInstanceLock({ paths: initialCliPaths });
 if (!primaryInstance) {
   app.quit();
 } else {
   app.on("second-instance", (_event, argv, cwd, additionalData) => {
-    const data = additionalData as { path?: string | null } | undefined;
-    const path = data?.path ?? extractCliFile(argv, cwd);
-    if (path) {
+    const data = additionalData as { paths?: string[] } | undefined;
+    const files = Array.isArray(data?.paths)
+      ? data.paths.filter((path) => typeof path === "string" && isExcalidrawPath(path))
+      : extractCliFiles(argv, cwd);
+    for (const path of files) {
       if (rendererReady && mainWindow) {
         mainWindow.webContents.send("drawium:open-requested", path);
       } else {
@@ -460,6 +538,7 @@ if (!primaryInstance) {
     }
   });
   app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
     const dirs = resolveBuildDirs();
     webRoot = dirs.webRoot;
     preloadPath = dirs.preloadPath;

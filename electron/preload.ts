@@ -1,17 +1,21 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { DrawiumSettings } from "../settings";
 
 const api = {
   init: () => ipcRenderer.invoke("drawium:init"),
   openPath: (filePath: string) => ipcRenderer.invoke("drawium:open-path", filePath),
   openDialog: (currentPath: string | null) =>
     ipcRenderer.invoke("drawium:dialog-open", currentPath),
-  save: (payload: { path: string; content: string; expectedHash: string | null }) =>
+  save: (payload: { tabId: string; path: string; content: string; expectedHash: string | null }) =>
     ipcRenderer.invoke("drawium:save", payload),
-  saveDialog: (payload: { suggestedPath: string | null; content: string }) =>
+  saveDialog: (payload: { tabId: string; suggestedPath: string | null; suggestedName: string; content: string; otherPaths: string[] }) =>
     ipcRenderer.invoke("drawium:dialog-save", payload),
-  saveRecovery: (payload: { content: string; sourcePath: string | null; sourceHash: string | null }) =>
+  saveRecovery: (payload: { tabId: string; content: string; sourcePath: string | null; sourceHash: string | null }) =>
     ipcRenderer.invoke("drawium:recovery-save", payload),
-  clearRecovery: () => ipcRenderer.invoke("drawium:recovery-clear"),
+  clearRecovery: (tabId: string) => ipcRenderer.invoke("drawium:recovery-clear", tabId),
+  saveSession: (session: { tabs: { id: string; path: string | null; title: string }[]; activeTabId: string | null }) =>
+    ipcRenderer.invoke("drawium:session-save", session),
+  saveSettings: (settings: DrawiumSettings) => ipcRenderer.invoke("drawium:settings-save", settings),
   saveLibrary: (content: string) => ipcRenderer.invoke("drawium:library-save", content),
   setTitle: (title: string) => ipcRenderer.send("drawium:set-title", title),
   setThemeBg: (theme: "light" | "dark") => ipcRenderer.send("drawium:set-theme", theme),

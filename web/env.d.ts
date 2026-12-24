@@ -1,5 +1,6 @@
 interface DrawiumDoc {
   path: string;
+  canonicalPath: string;
   name: string;
   content: string;
   hash: string;
@@ -7,69 +8,84 @@ interface DrawiumDoc {
 }
 
 interface DrawiumRecovery {
+  tabId: string;
   content: string;
   sourcePath: string | null;
+  canonicalPath: string | null;
   sourceHash: string | null;
   savedAt: number;
 }
 
+interface DrawiumSessionTab {
+  id: string;
+  path: string | null;
+  title: string;
+}
+
+interface DrawiumSession {
+  tabs: DrawiumSessionTab[];
+  activeTabId: string | null;
+}
+
 interface DrawiumSaveMeta {
   path: string;
+  canonicalPath: string;
   name: string;
   hash: string;
   size: number;
 }
 
 interface DrawiumInitResult {
-  doc: DrawiumDoc | null;
-  openError: string | null;
-  recovery: DrawiumRecovery | null;
+  docs: DrawiumDoc[];
+  openErrors: string[];
+  session: {
+    tabs: (DrawiumSessionTab & { canonicalPath: string | null })[];
+    activeTabId: string | null;
+  };
+  recoveries: DrawiumRecovery[];
   recent: string[];
   library: string | null;
+  settings: import("../settings").DrawiumSettings;
+  appVersion: string;
+}
+
+interface DrawiumSaveResult {
+  ok: boolean;
+  cancelled?: boolean;
+  meta?: DrawiumSaveMeta;
+  recent?: string[];
+  error?: string;
+  conflict?: boolean;
 }
 
 interface DrawiumHost {
   init(): Promise<DrawiumInitResult>;
-  openPath(
-    filePath: string,
-  ): Promise<{ ok: boolean; doc?: DrawiumDoc; recent?: string[]; error?: string }>;
-  openDialog(
-    currentPath: string | null,
-  ): Promise<{
+  openPath(filePath: string): Promise<{ ok: boolean; doc?: DrawiumDoc; recent?: string[]; error?: string }>;
+  openDialog(currentPath: string | null): Promise<{
     ok: boolean;
     cancelled?: boolean;
-    doc?: DrawiumDoc;
+    docs?: DrawiumDoc[];
+    errors?: string[];
     recent?: string[];
     error?: string;
   }>;
-  save(payload: {
-    path: string;
-    content: string;
-    expectedHash: string | null;
-  }): Promise<{
-    ok: boolean;
-    meta?: DrawiumSaveMeta;
-    recent?: string[];
-    error?: string;
-    conflict?: boolean;
-  }>;
+  save(payload: { tabId: string; path: string; content: string; expectedHash: string | null }): Promise<DrawiumSaveResult>;
   saveDialog(payload: {
+    tabId: string;
     suggestedPath: string | null;
+    suggestedName: string;
     content: string;
-  }): Promise<{
-    ok: boolean;
-    cancelled?: boolean;
-    meta?: DrawiumSaveMeta;
-    recent?: string[];
-    error?: string;
-    conflict?: boolean;
-  }>;
+    otherPaths: string[];
+  }): Promise<DrawiumSaveResult>;
   saveRecovery(payload: {
+    tabId: string;
     content: string;
     sourcePath: string | null;
     sourceHash: string | null;
   }): Promise<{ ok: boolean }>;
-  clearRecovery(): Promise<{ ok: boolean }>;
+  clearRecovery(tabId: string): Promise<{ ok: boolean }>;
+  saveSession(session: DrawiumSession): Promise<{ ok: boolean; error?: string }>;
+  saveSettings(settings: import("../settings").DrawiumSettings): Promise<{ ok: boolean; error?: string }>;
   saveLibrary(content: string): Promise<{ ok: boolean }>;
   setTitle(title: string): void;
   setThemeBg(theme: "light" | "dark"): void;
@@ -87,5 +103,6 @@ interface DrawiumHost {
 
 interface Window {
   drawiumHost: DrawiumHost;
+  drawiumWorkspace?: import("./editor-bridge").WorkspaceBridge;
   EXCALIDRAW_ASSET_PATH?: string;
 }

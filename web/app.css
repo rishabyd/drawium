@@ -1,5 +1,5 @@
 :root {
-  --tb-height: 38px;
+  --tb-height: 30px;
   --tb-bg: #f7f7fa;
   --tb-border: #e7e7ee;
   --tb-fg: #2f2f38;
@@ -44,15 +44,14 @@ body,
   background: var(--page-bg);
 }
 
-/* Custom Adwaita/GNOME-inspired frameless headerbar */
 .drawium-titlebar {
   position: relative;
+  box-sizing: border-box;
   height: var(--tb-height);
   flex: 0 0 var(--tb-height);
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  padding: 0 10px 0 12px;
   background: var(--tb-bg);
   border-bottom: 1px solid var(--tb-border);
   color: var(--tb-fg);
@@ -65,6 +64,7 @@ body,
   align-items: center;
   gap: 8px;
   min-width: 0;
+  padding-inline-start: 12px;
 }
 
 .drawium-brand-badge {
@@ -123,26 +123,24 @@ body,
 
 .drawium-tb-controls {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
+  align-self: stretch;
+  justify-self: end;
   -webkit-app-region: no-drag;
 }
 
 .drawium-win-btn {
-  width: 24px;
-  height: 24px;
+  width: 36px;
   padding: 0;
   margin: 0;
   border: none;
-  border-radius: 999px;
-  background: var(--tb-btn-bg);
+  border-radius: 0;
+  background: transparent;
   color: var(--tb-fg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background-color 110ms ease, transform 80ms ease;
+  transition: background-color 110ms ease;
 }
 
 .drawium-win-btn:hover {
@@ -151,17 +149,16 @@ body,
 
 .drawium-win-btn:active {
   background: var(--tb-btn-active);
-  transform: scale(0.94);
+}
+
+.drawium-win-btn:focus-visible {
+  outline: 2px solid var(--tb-accent);
+  outline-offset: -2px;
 }
 
 .drawium-win-btn.close:hover {
-  background: rgba(224, 27, 36, 0.16);
-  color: #e01b24;
-}
-
-[data-shell-theme="dark"] .drawium-win-btn.close:hover {
-  background: rgba(246, 97, 81, 0.24);
-  color: #ff7b6b;
+  background: #c01c28;
+  color: #fff;
 }
 
 .drawium-canvas-host {
@@ -172,21 +169,11 @@ body,
   user-select: text;
 }
 
-.drawium-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  color: var(--tb-muted);
-  font-size: 13px;
-}
-
 .drawium-toast {
   position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 100;
+  z-index: 300;
   padding: 8px 12px;
   border-radius: 8px;
   background: rgba(34, 34, 42, 0.94);
@@ -196,63 +183,305 @@ body,
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
   pointer-events: none;
   max-width: 420px;
+  white-space: pre-line;
 }
 
-.drawium-banner {
-  position: fixed;
-  top: calc(var(--tb-height) + 14px);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 120;
+/* A single native window hosts isolated drawing documents. Keep the frames
+   sized while hidden so Excalidraw retains its viewport and undo history. */
+.drawium-editor {
+  width: 100%;
+  height: 100%;
+}
+
+.drawium-tabs-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: #fff4db;
-  color: #6b4714;
-  border: 1px solid #f0dcad;
-  font-size: 13px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+  gap: 5px;
+  height: 36px;
+  flex: 0 0 36px;
+  padding: 0 8px;
+  background: var(--tb-bg);
+  border-bottom: 1px solid var(--tb-border);
+  -webkit-app-region: no-drag;
 }
 
-[data-shell-theme="dark"] .drawium-banner {
-  background: #2f2818;
-  color: #f5dfb0;
-  border-color: #574824;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+.drawium-tabs-bar[hidden] {
+  display: none;
 }
 
-.drawium-banner button {
-  border: 1px solid #dec389;
-  background: #ffffff;
-  color: #34343b;
-  border-radius: 6px;
-  padding: 4px 10px;
+.drawium-tabs {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.drawium-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 0 clamp(118px, 22vw, 216px);
+  height: 28px;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--tb-muted);
+  transition: background-color 120ms ease;
+}
+
+.drawium-tab:hover {
+  background: var(--tb-btn-bg);
+}
+
+.drawium-tab.active {
+  color: var(--tb-fg);
+  background: var(--page-bg);
+  border-color: var(--tb-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07);
+}
+
+.drawium-tab-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0 0 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-family: inherit;
   font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
   cursor: pointer;
 }
 
-[data-shell-theme="dark"] .drawium-banner button {
-  border-color: #63532d;
-  background: #25252b;
-  color: #e7e7ee;
+.drawium-tab.active .drawium-tab-label {
+  font-weight: 600;
 }
 
-.drawium-banner button:hover {
-  background: #f5f4fb;
+.drawium-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-[data-shell-theme="dark"] .drawium-banner button:hover {
-  background: #33333c;
+.drawium-tab-dirty {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--tb-accent);
 }
 
-.drawium-banner button.primary {
+.drawium-tab-saving {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  border: 1px solid var(--tb-border);
+  border-top-color: var(--tb-accent);
+  animation: drawium-spin 650ms linear infinite;
+}
+
+@keyframes drawium-spin { to { transform: rotate(360deg); } }
+
+.drawium-tab-close, .drawium-tab-add {
+  display: grid;
+  place-items: center;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  margin: 0 4px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  color: var(--tb-muted);
+  background: transparent;
+  font-family: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.drawium-tab-add {
+  font-size: 20px;
+  margin: 0;
+}
+
+.drawium-tab-close:hover, .drawium-tab-add:hover {
+  background: var(--tb-btn-hover);
+  color: var(--tb-fg);
+}
+
+.drawium-tab-label:disabled, .drawium-tab-close:disabled, .drawium-tab-add:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.drawium-editor-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.drawium-editor-frame.active {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.drawium-tab-error, .drawium-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  box-sizing: border-box;
+  background: var(--page-bg);
+  color: var(--tb-fg);
+  font-size: 13px;
+  text-align: center;
+}
+
+.drawium-tab-error > span {
+  color: var(--tb-muted);
+}
+
+.drawium-modal-backdrop {
+  position: fixed;
+  z-index: 200;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.35);
+  -webkit-app-region: no-drag;
+}
+
+.drawium-dialog {
+  width: min(420px, 100%);
+  padding: 20px;
+  border: 1px solid var(--tb-border);
+  border-radius: 14px;
+  color: var(--tb-fg);
+  background: var(--tb-bg);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  box-sizing: border-box;
+  font-size: 13px;
+}
+
+.drawium-dialog h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.drawium-settings {
+  width: min(460px, calc(100% - 40px));
+  -webkit-app-region: no-drag;
+}
+
+.drawium-settings::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.drawium-settings fieldset {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0 0;
+  border: 0;
+  padding: 0;
+}
+
+.drawium-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.drawium-settings select {
+  min-width: 185px;
+  padding: 7px;
+  border: 1px solid var(--tb-border);
+  border-radius: 7px;
+  background: var(--page-bg);
+  color: var(--tb-fg);
+  font: inherit;
+}
+
+[data-shell-theme="dark"] .drawium-settings select {
+  color-scheme: dark;
+}
+
+.drawium-settings p {
+  color: var(--tb-muted);
+  line-height: 1.45;
+}
+
+.drawium-settings-version {
+  align-self: center;
+  margin-inline-end: auto;
+  color: var(--tb-muted);
+  user-select: text;
+}
+
+.drawium-close-dialog ul {
+  max-height: 160px;
+  padding-left: 20px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--tb-muted);
+}
+
+.drawium-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.drawium-dialog-actions button, .drawium-tab-error button {
+  padding: 7px 11px;
+  border: 1px solid var(--tb-border);
+  border-radius: 7px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--tb-fg);
+  background: var(--tb-btn-bg);
+  cursor: pointer;
+}
+
+.drawium-dialog-actions .primary {
   background: #6965db;
-  color: #ffffff;
+  color: white;
   border-color: #6965db;
 }
 
-.drawium-banner button.primary:hover {
-  background: #5b57cf;
+.drawium-dialog-actions .destructive {
+  color: #c01c28;
+}
+
+[data-shell-theme="dark"] .drawium-dialog-actions .destructive {
+  color: #ff8176;
+}
+
+.drawium-dialog-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

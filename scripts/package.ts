@@ -128,6 +128,9 @@ if (!skipBuild) {
 
 for (const required of [
   join(buildDir, "web", "index.html"),
+  join(buildDir, "web", "main.js"),
+  join(buildDir, "web", "editor.html"),
+  join(buildDir, "web", "editor.js"),
   join(buildDir, "electron", "main.cjs"),
   join(buildDir, "electron", "preload.cjs"),
 ]) {
@@ -240,10 +243,7 @@ BIN_DIR="\${DRAWIUM_BIN_DIR:-$HOME/.local/bin}"
 
 mkdir -p "$BIN_DIR" "$DATA_HOME/applications" "$DATA_HOME/mime/packages"
 
-cat > "$BIN_DIR/drawium" <<EOF
-#!/usr/bin/env bash
-exec "$dir/drawium" "\\$@"
-EOF
+printf '#!/usr/bin/env bash\\nexec %q %s\\n' "$dir/drawium" '"$@"' > "$BIN_DIR/drawium"
 chmod 755 "$BIN_DIR/drawium"
 
 cat > "$DATA_HOME/mime/packages/drawium.xml" <<'EOF'
@@ -262,7 +262,7 @@ cat > "$DATA_HOME/applications/drawium.desktop" <<EOF
 Type=Application
 Name=Drawium
 Comment=Fast offline local Excalidraw editor
-Exec="$BIN_DIR/drawium" %f
+Exec="$BIN_DIR/drawium" %F
 Icon=$dir/drawium.svg
 Terminal=false
 Categories=Graphics;2DGraphics;VectorGraphics;

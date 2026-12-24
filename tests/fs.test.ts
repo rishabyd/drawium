@@ -5,8 +5,11 @@ import { join } from "node:path";
 import {
   ConflictError,
   clearRecovery,
+  clearTabRecovery,
   loadRecentFiles,
   loadRecovery,
+  loadSession,
+  loadTabRecoveries,
   normalizeSavePath,
   pushRecentFile,
   readDocument,
@@ -15,6 +18,8 @@ import {
   saveDocumentAsync,
   saveRecovery,
   saveRecoveryAsync,
+  saveSessionAsync,
+  saveTabRecoveryAsync,
   xdgPaths,
 } from "../electron/fs";
 
@@ -202,6 +207,57 @@ describe("drawium local file storage", () => {
       expect(readFileSync(file, "utf8")).toBe(external);
       writeFileSync(paths.recoveryFile, JSON.stringify({ content: FIXTURE, sourcePath: file, savedAt: 1 }));
       expect(loadRecovery(paths)?.sourceHash).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("tab recovery writes and clears stay isolated across documents", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "drawium-tab-recovery-"));
+    try {
+      const paths = xdgPaths({ HOME: dir });
+      const a = crypto.randomUUID();
+      const b = crypto.randomUUID();
+      await Promise.all([
+        saveTabRecoveryAsync(paths, a, FIXTURE, "/tmp/a.excalidraw", "hash-a"),
+        saveTabRecoveryAsync(paths, b, FIXTURE, "/tmp/b.excalidraw", "hash-b"),
+      ]);
+      expect(loadTabRecoveries(paths).map((item) => item.tabId).sort()).toEqual([a, b].sort());
+      const write = saveTabRecoveryAsync(paths, a, FIXTURE, "/tmp/a.excalidraw", "hash-a");
+      expect(clearTabRecovery(paths, a)).toBe(true);
+      await expect(write).rejects.toThrow("superseded");
+      expect(loadTabRecoveries(paths).map((item) => [item.tabId, item.sourceHash])).toEqual([[b, "hash-b"]]);
+      expect(() => clearTabRecovery(paths, "../recovery")).toThrow("Invalid drawing tab");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("legacy recovery is migrated once into a standalone tab", () => {
+    withTempDir((dir) => {
+      const paths = xdgPaths({ HOME: dir });
+      saveRecovery(paths, FIXTURE, "/tmp/legacy.excalidraw", false, "original-hash");
+      const [recovered] = loadTabRecoveries(paths);
+      expect(recovered.sourceHash).toBe("original-hash");
+      expect(recovered.sourcePath).toBe("/tmp/legacy.excalidraw");
+      expect(loadRecovery(paths)).toBeNull();
+      expect(loadTabRecoveries(paths)).toEqual([recovered]);
+      expect(clearTabRecovery(paths, recovered.tabId)).toBe(true);
+      expect(loadTabRecoveries(paths)).toEqual([]);
+    });
+  });
+
+  test("workspace sessions keep tab order, active tab and latest persisted state", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "drawium-session-"));
+    try {
+      const paths = xdgPaths({ HOME: dir });
+      const a = { id: crypto.randomUUID(), path: "/tmp/a.excalidraw", title: "a.excalidraw" };
+      const b = { id: crypto.randomUUID(), path: null, title: "Untitled 1.excalidraw" };
+      await Promise.all([
+        saveSessionAsync(paths, { tabs: [a, b], activeTabId: a.id }),
+        saveSessionAsync(paths, { tabs: [b, a], activeTabId: b.id }),
+      ]);
+      expect(loadSession(paths)).toEqual({ tabs: [b, a], activeTabId: b.id });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

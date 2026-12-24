@@ -33,7 +33,7 @@ cat > "$DATA_HOME/applications/drawium.desktop" <<EOF
 Type=Application
 Name=Drawium
 Comment=Fast offline local Excalidraw editor
-Exec="$BIN_DIR/drawium" %f
+Exec="$BIN_DIR/drawium" %F
 Terminal=false
 Categories=Graphics;2DGraphics;VectorGraphics;
 MimeType=application/x-excalidraw+json;

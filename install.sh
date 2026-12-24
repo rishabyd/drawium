@@ -214,7 +214,7 @@ cat > "$APPS_DIR/drawium.desktop" <<EOF
 Type=Application
 Name=Drawium
 Comment=Fast offline local Excalidraw editor
-Exec="$BIN_DIR/drawium" %f
+Exec="$BIN_DIR/drawium" %F
 Icon=$INSTALL_DIR/drawium.svg
 Terminal=false
 Categories=Graphics;2DGraphics;VectorGraphics;

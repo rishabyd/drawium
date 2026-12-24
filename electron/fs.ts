@@ -8,6 +8,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   statSync,
@@ -17,18 +18,24 @@ import {
 import { open, readFile, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
+import { defaultSettings } from "../settings";
+import type { DrawiumSettings } from "../settings";
 
 export interface XdgPaths {
   configDir: string;
   stateDir: string;
   dataDir: string;
   recoveryFile: string;
+  recoveryDir: string;
+  sessionFile: string;
+  settingsFile: string;
   recentFile: string;
   libraryFile: string;
 }
 
 export interface DocumentPayload {
   path: string;
+  canonicalPath: string;
   name: string;
   content: string;
   hash: string;
@@ -44,9 +51,25 @@ export interface RecoveryPayload {
 
 export interface SaveMeta {
   path: string;
+  canonicalPath: string;
   name: string;
   hash: string;
   size: number;
+}
+
+export interface SessionTab {
+  id: string;
+  path: string | null;
+  title: string;
+}
+
+export interface WorkspaceSession {
+  tabs: SessionTab[];
+  activeTabId: string | null;
+}
+
+export interface TabRecovery extends RecoveryPayload {
+  tabId: string;
 }
 
 export class ConflictError extends Error {
@@ -66,6 +89,9 @@ export function xdgPaths(env: Record<string, string | undefined> = process.env):
     stateDir,
     dataDir,
     recoveryFile: join(stateDir, "recovery.json"),
+    recoveryDir: join(stateDir, "recovery"),
+    sessionFile: join(stateDir, "session.json"),
+    settingsFile: join(configDir, "settings.json"),
     recentFile: join(configDir, "recent.json"),
     libraryFile: join(dataDir, "library.json"),
   };
@@ -139,6 +165,18 @@ function resolveWriteTarget(path: string): string {
     }
     mkdirSync(dirname(abs), { recursive: true });
     return join(realpathSync(dirname(abs)), basename(abs));
+  }
+}
+
+export function canonicalSavePath(path: string): string {
+  return resolveWriteTarget(normalizeSavePath(path));
+}
+
+export function canonicalDocumentPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
   }
 }
 
@@ -270,6 +308,7 @@ export function readDocument(rawPath: string): DocumentPayload {
   validateExcalidrawJson(content);
   return {
     path: abs,
+    canonicalPath: canonicalDocumentPath(abs),
     name: basename(abs),
     content,
     hash: hashBytes(bytes),
@@ -287,6 +326,7 @@ export async function readDocumentAsync(rawPath: string): Promise<DocumentPayloa
   validateExcalidrawJson(content);
   return {
     path: abs,
+    canonicalPath: canonicalDocumentPath(abs),
     name: basename(abs),
     content,
     hash: hashBytes(bytes),
@@ -309,6 +349,7 @@ export function saveDocument(
   const { size, hash } = atomicWrite(abs, normalized);
   return {
     path: abs,
+    canonicalPath: canonicalDocumentPath(abs),
     name: basename(abs),
     hash,
     size,
@@ -370,7 +411,7 @@ export async function saveDocumentAsync(
         throw new ConflictError("The drawing's destination changed on disk.");
       }
     });
-    return { path: abs, name: basename(abs), hash, size };
+    return { path: abs, canonicalPath: target, name: basename(abs), hash, size };
   });
 }
 
@@ -484,6 +525,124 @@ export function clearRecovery(paths: XdgPaths): boolean {
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === "ENOENT";
   }
+}
+
+const LEGACY_TAB_ID = "00000000-0000-4000-8000-000000000000";
+
+export function validTabId(id: unknown): id is string {
+  return typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+}
+
+function tabRecoveryPaths(paths: XdgPaths, tabId: string): XdgPaths {
+  if (!validTabId(tabId)) {
+    throw new Error("Invalid drawing tab");
+  }
+  return { ...paths, recoveryFile: join(paths.recoveryDir, `${tabId}.json`) };
+}
+
+export function saveTabRecoveryAsync(
+  paths: XdgPaths,
+  tabId: string,
+  content: string,
+  sourcePath: string | null,
+  sourceHash: string | null,
+): Promise<void> {
+  return saveRecoveryAsync(tabRecoveryPaths(paths, tabId), content, sourcePath, sourceHash);
+}
+
+export function clearTabRecovery(paths: XdgPaths, tabId: string): boolean {
+  const cleared = clearRecovery(tabRecoveryPaths(paths, tabId));
+  if (tabId === LEGACY_TAB_ID) {
+    return clearRecovery(paths) && cleared;
+  }
+  return cleared;
+}
+
+export function loadTabRecoveries(paths: XdgPaths): TabRecovery[] {
+  const legacy = loadRecovery(paths);
+  if (legacy) {
+    // The old snapshot remains recoverable until its new copy is committed.
+    try {
+      const target = tabRecoveryPaths(paths, LEGACY_TAB_ID);
+      if (!existsSync(target.recoveryFile)) {
+        atomicWrite(target.recoveryFile, JSON.stringify(legacy));
+      }
+      clearRecovery(paths);
+    } catch {
+      // Return the legacy snapshot below if migration could not be completed.
+    }
+  }
+  const recoveries: TabRecovery[] = [];
+  if (existsSync(paths.recoveryDir)) {
+    for (const file of readdirSync(paths.recoveryDir)) {
+      if (!file.endsWith(".json")) {
+        continue;
+      }
+      const tabId = file.slice(0, -5);
+      if (validTabId(tabId)) {
+        const recovery = loadRecovery(tabRecoveryPaths(paths, tabId));
+        if (recovery) {
+          recoveries.push({ ...recovery, tabId });
+        }
+      }
+    }
+  }
+  if (legacy && !recoveries.some((entry) => entry.tabId === LEGACY_TAB_ID)) {
+    recoveries.push({ ...legacy, tabId: LEGACY_TAB_ID });
+  }
+  return recoveries.sort((a, b) => a.savedAt - b.savedAt);
+}
+
+function normalizeSession(value: unknown): WorkspaceSession {
+  if (!value || typeof value !== "object") {
+    return { tabs: [], activeTabId: null };
+  }
+  const { tabs, activeTabId } = value as Partial<WorkspaceSession>;
+  const seen = new Set<string>();
+  const valid = (Array.isArray(tabs) ? tabs : []).filter((tab) => {
+    if (!tab || !validTabId(tab.id) || seen.has(tab.id) ||
+      (tab.path !== null && (typeof tab.path !== "string" || !isExcalidrawPath(tab.path))) ||
+      typeof tab.title !== "string") {
+      return false;
+    }
+    seen.add(tab.id);
+    return true;
+  }).map(({ id, path, title }) => ({ id, path, title }));
+  return { tabs: valid, activeTabId: validTabId(activeTabId) && seen.has(activeTabId) ? activeTabId : null };
+}
+
+export function loadSession(paths: XdgPaths): WorkspaceSession {
+  try {
+    return normalizeSession(JSON.parse(readFileSync(paths.sessionFile, "utf8")));
+  } catch {
+    return { tabs: [], activeTabId: null };
+  }
+}
+
+export async function saveSessionAsync(paths: XdgPaths, session: WorkspaceSession): Promise<void> {
+  const content = JSON.stringify(normalizeSession(session));
+  await withFileQueue(resolve(paths.sessionFile), () => atomicWriteAsync(paths.sessionFile, content));
+}
+
+export function loadSettings(paths: XdgPaths): DrawiumSettings {
+  try {
+    const parsed = JSON.parse(readFileSync(paths.settingsFile, "utf8"));
+    return {
+      appearance: parsed?.appearance === "light" || parsed?.appearance === "dark" ? parsed.appearance : "system",
+      restoreTabs: typeof parsed?.restoreTabs === "boolean" ? parsed.restoreTabs : defaultSettings.restoreTabs,
+    };
+  } catch {
+    return defaultSettings;
+  }
+}
+
+export async function saveSettings(paths: XdgPaths, settings: DrawiumSettings): Promise<void> {
+  if (!settings || !["system", "light", "dark"].includes(settings.appearance) || typeof settings.restoreTabs !== "boolean") {
+    throw new Error("Invalid settings");
+  }
+  const { appearance, restoreTabs } = settings;
+  const content = JSON.stringify({ appearance, restoreTabs }, null, 2);
+  await withFileQueue(resolve(paths.settingsFile), () => atomicWriteAsync(paths.settingsFile, content));
 }
 
 export function loadLibrary(paths: XdgPaths): string | null {
