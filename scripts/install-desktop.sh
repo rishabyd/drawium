@@ -4,8 +4,8 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 BIN_DIR="${DRAWIUM_BIN_DIR:-$HOME/.local/bin}"
 
-if [[ ! -f "$root/build/electron/main.cjs" ]]; then
-  echo "build/electron/main.cjs not found. Run 'bun run build' first." >&2
+if [[ ! -f "$root/build/electron/main.cjs" || ! -f "$root/build/web/drawium.svg" ]]; then
+  echo "Build files not found. Run 'bun run build' first." >&2
   exit 1
 fi
 
@@ -34,6 +34,7 @@ Type=Application
 Name=Drawium
 Comment=Fast offline local Excalidraw editor
 Exec="$BIN_DIR/drawium" %F
+Icon=$root/build/web/drawium.svg
 Terminal=false
 Categories=Graphics;2DGraphics;VectorGraphics;
 MimeType=application/x-excalidraw+json;

@@ -52,6 +52,7 @@ const shellCss = readFileSync(join(webDir, "app.css"), "utf8");
 writeFileSync(join(buildWebDir, "app.css"), `${excalidrawCss}\n${shellCss}\n`, "utf8");
 cpSync(join(webDir, "index.html"), join(buildWebDir, "index.html"));
 cpSync(join(webDir, "editor.html"), join(buildWebDir, "editor.html"));
+cpSync(join(webDir, "drawium.svg"), join(buildWebDir, "drawium.svg"));
 
 const fontsSrc = join(excalidrawProdDir, "fonts");
 const fontsDst = join(buildWebDir, "assets", "fonts");

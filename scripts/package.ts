@@ -131,6 +131,7 @@ for (const required of [
   join(buildDir, "web", "main.js"),
   join(buildDir, "web", "editor.html"),
   join(buildDir, "web", "editor.js"),
+  join(buildDir, "web", "drawium.svg"),
   join(buildDir, "electron", "main.cjs"),
   join(buildDir, "electron", "preload.cjs"),
 ]) {
@@ -220,16 +221,7 @@ writeFileSync(
 );
 cpSync(buildDir, join(appDir, "build"), { recursive: true });
 
-// App icon matching the titlebar & favicon glyph.
-writeFileSync(
-  join(stageDir, "drawium.svg"),
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#6965db"/>
-  <path d="M12 52L20.8 30L46 8L56 18L34 43.2L12 52Z" fill="none" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
-</svg>
-`,
-  "utf8",
-);
+cpSync(join(buildDir, "web", "drawium.svg"), join(stageDir, "drawium.svg"));
 
 // Helper script inside the bundle so users can install desktop menu + .excalidraw MIME association.
 const installScriptPath = join(stageDir, "install.sh");

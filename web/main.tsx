@@ -140,16 +140,7 @@ function App() {
         }}
       >
         <div className="drawium-tb-left">
-          <span className="drawium-brand-badge" aria-hidden="true">
-            <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M3 13L5.2 7.5L11.5 2L14 4.5L8.5 10.8L3 13Z"
-                stroke="#ffffff"
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </span>
+          <img className="drawium-brand-badge" src="/drawium.svg" alt="" width="18" height="18" />
           <span className="drawium-brand-name">Drawium</span>
         </div>
 
