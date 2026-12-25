@@ -1,3 +1,4 @@
+import type { McpReply, McpRequest } from "../electron/mcp-schema";
 import { sameDocument } from "./document-state";
 import type { DocumentSnapshot } from "./document-state";
 import type { EditorHandle, Theme, WorkspaceAction, WorkspaceBridge } from "./editor-bridge";
@@ -928,7 +929,54 @@ export class Workspace {
     }
   }
 
-  private importDrawing(content: string, title?: string): void {
+  async handleMcp(request: McpRequest): Promise<McpReply> {
+    const ok = (value: unknown): McpReply => ({ ok: true, text: JSON.stringify(value) });
+    const tabInfo = ({ id, title, path, dirty }: Tab) => ({ id, title, path, dirty });
+
+    if (!this.ready || this.quitting) {
+      return { ok: false, error: "The Drawium workspace is unavailable." };
+    }
+    switch (request.tool) {
+      case "list_tabs":
+        return ok({ activeTabId: this.activeId, tabs: this.tabs.map(tabInfo) });
+      case "get_scene": {
+        const tab = this.find(request.tabId ?? this.activeId);
+        if (!tab) return { ok: false, error: "Drawing tab not found." };
+        let content = tab.editor?.read()?.content ?? tab.content;
+        if (content === null && !tab.initialized && tab.path) {
+          const result = await this.host.openPath(tab.path, false);
+          if (this.find(tab.id) !== tab) return { ok: false, error: "The tab was closed." };
+          content = tab.editor?.read()?.content ?? tab.content ?? result.doc?.content ?? null;
+          if (content === null && result.error) return { ok: false, error: result.error };
+        }
+        return content === null ? { ok: false, error: "The editor is still loading." } : { ok: true, text: content };
+      }
+      case "open_drawing": {
+        if (this.blocked) return { ok: false, error: "Finish the open Drawium dialog first." };
+        const existing = this.tabs.find((tab) => tab.path === request.path);
+        if (existing) {
+          this.select(existing.id);
+          return ok(tabInfo(existing));
+        }
+        const result = await this.host.openPath(request.path);
+        if (!result.ok || !result.doc) return { ok: false, error: result.error ?? "Could not open drawing." };
+        if (this.blocked) return { ok: false, error: "Finish the open Drawium dialog first." };
+        this.updateRecent(result.recent);
+        const tab = this.addDocument(result.doc);
+        this.select(tab.id);
+        return ok(tabInfo(tab));
+      }
+      case "create_drawing": {
+        const { serializeDiagram } = await import("./mcp-drawing");
+        if (this.blocked) return { ok: false, error: "Finish the open Drawium dialog first." };
+        const content = serializeDiagram(request.elements);
+        const tab = this.importDrawing(content, request.title);
+        return tab ? ok(tabInfo(tab)) : { ok: false, error: "The Drawium workspace is closing." };
+      }
+    }
+  }
+
+  private importDrawing(content: string, title?: string): Tab | undefined {
     if (this.quitting || this.pendingClose?.quit) {
       return;
     }
@@ -955,6 +1003,7 @@ export class Workspace {
         tab.writingRecovery = false;
         this.scheduleRecovery(tab);
       });
+    return tab;
   }
 
   private async persistLibrary(): Promise<void> {

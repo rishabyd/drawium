@@ -97,6 +97,7 @@ function App() {
     systemAppearance.addEventListener("change", syncSystemTheme);
     void host.isMaximized().then(setMaximized);
     const unsubMax = host.onMaximizedChanged(setMaximized);
+    const unsubMcp = host.onMcpRequest((request) => workspace.handleMcp(request));
     const unsubOpen = host.onOpenRequested((path) => workspace.queueOpenPath(path));
     const unsubClose = host.onCloseRequested(() => workspace.requestQuit());
     const onKeyDown = (event: KeyboardEvent) => {
@@ -113,6 +114,7 @@ function App() {
     void workspace.init();
     return () => {
       unsubMax();
+      unsubMcp();
       unsubOpen();
       unsubClose();
       systemAppearance.removeEventListener("change", syncSystemTheme);

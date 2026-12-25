@@ -60,7 +60,7 @@ interface DrawiumSaveResult {
 
 interface DrawiumHost {
   init(): Promise<DrawiumInitResult>;
-  openPath(filePath: string): Promise<{ ok: boolean; doc?: DrawiumDoc; recent?: string[]; error?: string }>;
+  openPath(filePath: string, remember?: boolean): Promise<{ ok: boolean; doc?: DrawiumDoc; recent?: string[]; error?: string }>;
   openDialog(currentPath: string | null): Promise<{
     ok: boolean;
     cancelled?: boolean;
@@ -96,6 +96,8 @@ interface DrawiumHost {
   isMaximized(): Promise<boolean>;
   pathForFile(file: File): string;
   rendererReady(): void;
+  onMcpRequest(callback: (request: import("../electron/mcp-schema").McpRequest) =>
+    Promise<import("../electron/mcp-schema").McpReply>): () => void;
   onOpenRequested(callback: (path: string) => void): () => void;
   onMaximizedChanged(callback: (maximized: boolean) => void): () => void;
   onCloseRequested(callback: () => void): () => void;

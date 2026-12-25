@@ -1,9 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { McpReply, McpRequest } from "./mcp-schema";
 import type { DrawiumSettings } from "../settings";
 
 const api = {
   init: () => ipcRenderer.invoke("drawium:init"),
-  openPath: (filePath: string) => ipcRenderer.invoke("drawium:open-path", filePath),
+  openPath: (filePath: string, remember = true) => ipcRenderer.invoke("drawium:open-path", filePath, remember),
   openDialog: (currentPath: string | null) =>
     ipcRenderer.invoke("drawium:dialog-open", currentPath),
   save: (payload: { tabId: string; path: string; content: string; expectedHash: string | null }) =>
@@ -26,6 +27,14 @@ const api = {
   isMaximized: () => ipcRenderer.invoke("drawium:win-is-maximized") as Promise<boolean>,
   pathForFile: (file: File) => webUtils.getPathForFile(file),
   rendererReady: () => ipcRenderer.send("drawium:renderer-ready"),
+  onMcpRequest: (callback: (request: McpRequest) => Promise<McpReply>) => {
+    const listener = (_event: Electron.IpcRendererEvent, id: number, request: McpRequest) => {
+      void callback(request).then((reply) => ipcRenderer.send("drawium:mcp-response", id, reply))
+        .catch((error) => ipcRenderer.send("drawium:mcp-response", id, { ok: false, error: String(error) }));
+    };
+    ipcRenderer.on("drawium:mcp-request", listener);
+    return () => ipcRenderer.removeListener("drawium:mcp-request", listener);
+  },
   onOpenRequested: (callback: (path: string) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, path: string) => callback(path);
     ipcRenderer.on("drawium:open-requested", listener);

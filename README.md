@@ -18,6 +18,8 @@ Drawium targets glibc-based Linux x64 on Wayland with GNOME or KDE Plasma. Run t
 curl -fsSL https://raw.githubusercontent.com/rishabyd/drawium/main/install.sh | sh
 ```
 
+Run `drawium -h` for available commands or `drawium -v` for the installed version.
+
 ## File icon
 
 To show the [official Excalidraw artwork](https://github.com/excalidraw/excalidraw/blob/530249037255868350dc5365b252ccddfa93e04d/public/favicon.svg) on `.excalidraw` files in your file manager, run:
@@ -27,6 +29,105 @@ drawium file-icon
 ```
 
 This installs into the shared Linux icon theme used by GNOME and Plasma. From the checkout, run `sh scripts/file-icon.sh`.
+
+## MCP
+
+Drawium supports local MCP connections from OpenCode, Codex, and Claude Code.
+
+### Set up with your agent
+
+Paste this prompt into OpenCode, Codex, or Claude Code.
+
+```text
+Set up the local Drawium MCP server for this client. Check that
+`drawium --help` lists both `mcp` and `--enable-mcp`. Find the absolute
+path to Drawium with `command -v drawium` and use it in the commands
+below in place of `drawium` after the double dash.
+
+Use the setup for the client I'm running:
+- OpenCode 2.x: opencode mcp add --global drawium -- drawium mcp
+- OpenCode 1.x: Add a drawium entry under "mcp" in my OpenCode user
+  config with "type": "local", "command": ["drawium", "mcp"], and
+  "enabled": true. Use the absolute Drawium path in the command array.
+- Codex: codex mcp add drawium --env XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" -- drawium mcp
+- Claude Code: claude mcp add --transport stdio --scope user drawium -- drawium mcp
+
+Preserve my other MCP entries. Enable workspace access with
+`drawium --enable-mcp` in my Wayland session if you can launch it there.
+If you can't, tell me to run it in my desktop terminal. For Codex, if
+XDG_RUNTIME_DIR is missing, ask me for its value from that terminal.
+
+Check the registration with this client's MCP list command. If the
+Drawium tools are available in this session, call list_tabs to verify
+workspace access. If a restart or folder trust prompt is needed, tell
+me how to finish and what you verified so far.
+```
+
+### Set up manually
+
+Open a terminal in the same Wayland session and enable access for the current Drawium session.
+
+```sh
+drawium --enable-mcp
+```
+
+Keep Drawium open and follow the steps for your client in a second terminal. Run the registration command once. Run `drawium --enable-mcp` again each time you start a new Drawium session that needs MCP access.
+
+#### OpenCode
+
+For OpenCode 2.x, run:
+
+```sh
+opencode mcp add --global drawium -- drawium mcp
+opencode mcp list
+```
+
+If the first list is empty, give OpenCode a moment to discover the tools and run it again.
+
+For OpenCode 1.x, merge this into `~/.config/opencode/opencode.json`, then run `opencode mcp list`.
+
+```json
+{
+  "mcp": {
+    "drawium": {
+      "type": "local",
+      "command": ["drawium", "mcp"],
+      "enabled": true
+    }
+  }
+}
+```
+
+#### Codex
+
+```sh
+codex mcp add drawium --env XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" -- drawium mcp
+codex mcp list
+```
+
+The environment argument gives Codex the path to Drawium's local socket directory. Start a new Codex session and run `/mcp` to check that the Drawium tools are available.
+
+#### Claude Code
+
+```sh
+claude mcp add --transport stdio --scope user drawium -- drawium mcp
+claude mcp list
+```
+
+If Claude Code reports that the folder is untrusted, open `claude` in your project and confirm trust for that folder. Use `/mcp` from inside Claude Code to check the connection.
+
+### Try it
+
+Start a new client session and ask “Use Drawium to draw a login flow in a new tab.” If your client cannot find `drawium`, use the absolute path printed by `command -v drawium` in its server command.
+
+| Tool | What it does |
+| --- | --- |
+| `list_tabs` | Lists the open tabs and identifies the active one. |
+| `open_drawing` | Opens an absolute `.excalidraw` path or focuses its existing tab. |
+| `get_scene` | Reads a tab's current drawing, including unsaved edits. |
+| `create_drawing` | Creates a new unsaved tab with editable shapes, text, and arrows. |
+
+The server uses a private local socket and stays available until Drawium quits. The client you connect can read your drawings. Drawium accepts basic [Excalidraw MCP](https://github.com/excalidraw/excalidraw-mcp) element JSON, including labeled shapes and arrow bindings. Drawium fits the canvas to the drawing when it opens.
 
 ## Update
 

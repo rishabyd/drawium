@@ -1,6 +1,6 @@
 import { Excalidraw, MainMenu, loadFromBlob, restore, restoreLibraryItems, serializeAsJSON } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI, LibraryItems } from "@excalidraw/excalidraw/types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DragEvent as ReactDragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { captureDocument } from "./document-state";
@@ -189,6 +189,7 @@ function Editor() {
   const [theme, setTheme] = useState(editorTheme);
   const [scene] = useState(() => initial!.content ? parseScene(initial!.content) : null);
   const [library] = useState(() => libraryItems(initial!.library));
+  const snapshotTimer = useRef<number | null>(null);
   useEffect(() => {
     updateRecent = setRecent;
     updateTheme = setTheme;
@@ -211,6 +212,9 @@ function Editor() {
     window.addEventListener("pointercancel", onPointerUp, true);
     window.addEventListener("blur", onPointerUp);
     return () => {
+      if (snapshotTimer.current !== null) {
+        window.clearTimeout(snapshotTimer.current);
+      }
       updateRecent = null;
       updateTheme = null;
       window.removeEventListener("keydown", onKeyDown, true);
@@ -238,8 +242,22 @@ function Editor() {
           scrollToContent: Boolean(scene?.elements.length),
         }}
         onChange={(elements, appState, files) => {
-          editorReady = true;
-          bridge!.change(tabId, window, captureDocument(elements, appState, files));
+          if (!editorReady) {
+            editorReady = true;
+            bridge!.change(tabId, window, captureDocument(elements, appState, files));
+            return;
+          }
+          // Panning and drawing both fire onChange frequently. Batch dirty
+          // checks while save and close still read the live editor directly.
+          if (snapshotTimer.current === null) {
+            snapshotTimer.current = window.setTimeout(() => {
+              snapshotTimer.current = null;
+              const snapshot = getSnapshot();
+              if (snapshot) {
+                bridge!.change(tabId, window, snapshot);
+              }
+            }, 100);
+          }
         }}
         onLibraryChange={(items) => {
           if (!applyingLibrary) {

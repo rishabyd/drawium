@@ -26,6 +26,7 @@ import {
   validTabId,
   xdgPaths,
 } from "./fs";
+import type { McpReply, McpRequest } from "./mcp-schema";
 import type { WorkspaceSession } from "./fs";
 import type { DrawiumSettings } from "../settings";
 
@@ -102,6 +103,52 @@ let allowClose = false;
 let rendererReady = false;
 const pendingOpenPaths: string[] = [];
 
+let mcpStarting: Promise<void> | null = null;
+let mcpRequestId = 0;
+const mcpPending = new Map<number, (reply: McpReply) => void>();
+
+async function dispatchMcp(request: McpRequest): Promise<McpReply> {
+  const contents = mainWindow?.webContents;
+  if (!rendererReady || !contents || contents.isDestroyed() || contents.isCrashed()) {
+    return { ok: false, error: "Drawium is still starting or its workspace is unavailable." };
+  }
+  if (mcpPending.size >= 16) return { ok: false, error: "Drawium is busy. Try again shortly." };
+
+  const id = ++mcpRequestId;
+  return new Promise((resolve) => {
+    const finish = (reply: McpReply) => {
+      clearTimeout(timeout);
+      mcpPending.delete(id);
+      resolve(reply);
+    };
+    const timeout = setTimeout(() => finish({ ok: false, error: "The workspace did not respond in time." }), 15_000);
+    mcpPending.set(id, finish);
+    try {
+      contents.send("drawium:mcp-request", id, request);
+    } catch (error) {
+      finish({ ok: false, ...formatError(error) });
+    }
+  });
+}
+
+function enableMcp(): void {
+  if (mcpStarting) return;
+  mcpStarting = (async () => {
+    const { listenForMcp }: typeof import("./mcp-socket") = require(join(dirname(preloadPath), "mcp-socket.cjs"));
+    const server = await listenForMcp(dispatchMcp);
+    const close = () => {
+      server.close();
+      server.closeAllConnections();
+    };
+    if (!mainWindow) close();
+    else app.once("will-quit", close);
+    server.on("error", (error) => console.error("[drawium:mcp]", error.message));
+  })().catch((error) => {
+    console.error("[drawium:mcp]", formatError(error).error);
+    mcpStarting = null;
+  });
+}
+
 function formatError(err: unknown): { error: string; conflict?: boolean } {
   if (err instanceof ConflictError) {
     return { error: err.message, conflict: true };
@@ -161,6 +208,12 @@ function registerProtocol(): void {
 }
 
 function registerIpc(): void {
+  ipcMain.on("drawium:mcp-response", (event, id: number, reply: McpReply) => {
+    if (event.senderFrame && event.senderFrame === mainWindow?.webContents.mainFrame) {
+      mcpPending.get(id)?.(reply);
+    }
+  });
+
   ipcMain.handle("drawium:init", async () => {
     const docs = [];
     const openErrors = [];
@@ -226,10 +279,10 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle("drawium:open-path", async (_event, filePath: string) => {
+  ipcMain.handle("drawium:open-path", async (_event, filePath: string, remember = true) => {
     try {
       const doc = await readDocumentAsync(filePath);
-      const recent = pushRecentFile(paths, doc.path);
+      const recent = remember ? pushRecentFile(paths, doc.path) : undefined;
       return { ok: true, doc, recent };
     } catch (err) {
       return { ok: false, ...formatError(err) };
@@ -482,6 +535,10 @@ function createWindow(): void {
 
   mainWindow.on("closed", () => {
     mainWindow = null;
+    rendererReady = false;
+    for (const finish of mcpPending.values()) {
+      finish({ ok: false, error: "The Drawium window closed." });
+    }
   });
 
   // Never navigate away to external URLs inside the app window.
@@ -524,9 +581,28 @@ function runPackagedCommand(command: "update" | "uninstall" | "file-icon"): numb
 
 app.setName("drawium");
 const command = process.argv[app.isPackaged ? 1 : 2];
+let enableMcpRequested = process.argv.slice(app.isPackaged ? 1 : 2).includes("--enable-mcp");
 const hasWayland = Boolean(process.env.WAYLAND_DISPLAY || process.env.WAYLAND_SOCKET ||
   process.env.XDG_SESSION_TYPE === "wayland");
-if (command === "update" || command === "uninstall" || command === "file-icon") {
+if (command === "-h" || command === "--help") {
+  console.log(`Usage: drawium [file.excalidraw ...]
+       drawium <command>
+
+Commands
+  update       Install the latest release
+  uninstall    Remove Drawium and keep user data
+  file-icon    Install the Excalidraw document icon
+  mcp          Run the local MCP server over stdio
+
+Options
+  --enable-mcp   Allow an MCP client to access the workspace
+  -h, --help     Show this help
+  -v, --version  Show the Drawium version`);
+  app.exit(0);
+} else if (command === "-v" || command === "--version") {
+  console.log(app.isPackaged ? app.getVersion() : version);
+  app.exit(0);
+} else if (command === "update" || command === "uninstall" || command === "file-icon") {
   if (process.argv.length !== (app.isPackaged ? 2 : 3)) {
     console.error(`Usage: drawium ${command}`);
     app.exit(1);
@@ -536,15 +612,38 @@ if (command === "update" || command === "uninstall" || command === "file-icon") 
   } else {
     app.exit(runPackagedCommand(command));
   }
+} else if (command === "mcp") {
+  if (process.argv.length !== (app.isPackaged ? 2 : 3)) {
+    console.error("Usage: drawium mcp");
+    app.exit(1);
+  } else {
+    const script = join(dirname(resolveBuildDirs().preloadPath), "mcp-server.cjs");
+    try {
+      // Replace the GUI launcher so the client owns the server process directly.
+      if (!process.execve) throw new Error("The bundled Node runtime is missing process.execve.");
+      process.execve(process.execPath, [process.execPath, script], {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+      });
+      throw new Error("Could not start the MCP server.");
+    } catch (error) {
+      console.error("[drawium:mcp]", formatError(error).error);
+      app.exit(1);
+    }
+  }
 } else if (!hasWayland) {
   console.error("[drawium] Open Drawium from a Wayland session.");
   app.exit(1);
-} else if (!app.requestSingleInstanceLock({ paths: initialCliPaths })) {
+} else if (!app.requestSingleInstanceLock({ paths: initialCliPaths, enableMcp: enableMcpRequested })) {
   app.quit();
 } else {
   app.commandLine.appendSwitch("ozone-platform", "wayland");
   app.on("second-instance", (_event, argv, cwd, additionalData) => {
-    const data = additionalData as { paths?: string[] } | undefined;
+    const data = additionalData as { paths?: string[]; enableMcp?: boolean } | undefined;
+    if (data?.enableMcp) {
+      enableMcpRequested = true;
+      if (mainWindow) enableMcp();
+    }
     const files = Array.isArray(data?.paths)
       ? data.paths.filter((path) => typeof path === "string" && isExcalidrawPath(path))
       : extractCliFiles(argv, cwd);
@@ -580,6 +679,7 @@ if (command === "update" || command === "uninstall" || command === "file-icon") 
     registerProtocol();
     registerIpc();
     createWindow();
+    if (enableMcpRequested) enableMcp();
   });
 }
 

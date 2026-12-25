@@ -65,8 +65,9 @@ async function withWorkspace(
 function connectEditor(workspace: Workspace, id: string, setTheme: EditorHandle["setTheme"] = () => {}) {
   const source = {} as Window;
   let current = snapshot("original");
+  let currentContent = content;
   const handle: EditorHandle = {
-    read: () => ({ content, snapshot: current }), snapshot: () => current,
+    read: () => ({ content: currentContent, snapshot: current }), snapshot: () => current,
     focus() {}, isInteracting: () => false, setInteractive() {}, setRecent() {},
     setTheme,
     setLibrary: async () => {},
@@ -74,8 +75,9 @@ function connectEditor(workspace: Workspace, id: string, setTheme: EditorHandle[
   workspace.attachFrame(id, { contentWindow: source } as HTMLIFrameElement);
   expect(workspace.bridge.connect(id, source, handle)).not.toBeNull();
   workspace.bridge.change(id, source, current);
-  return (value: string) => {
+  return (value: string, nextContent = content) => {
     current = snapshot(value);
+    currentContent = nextContent;
     workspace.bridge.change(id, source, current);
   };
 }
@@ -122,6 +124,22 @@ describe("tab workspace", () => {
       await workspace.confirmClose("discard");
       expect(workspace.getView().tabs.map((tab) => [tab.id, tab.dirty])).toEqual([[a.id, true]]);
       expect(cleared).toEqual([b.id]);
+    });
+  });
+
+  test("MCP reads live edits and reopens an existing tab without touching the file", async () => {
+    await withWorkspace(async (workspace, host) => {
+      const [a, b] = workspace.getView().tabs;
+      const edited = JSON.stringify({ type: "excalidraw", version: 2, elements: [{ id: "unsaved" }] });
+      connectEditor(workspace, a.id)("edited-a", edited);
+      workspace.select(b.id);
+      host.openPath = async () => { throw new Error("The original file is unavailable"); };
+
+      const opened = await workspace.handleMcp({ tool: "open_drawing", path: doc("a").path });
+      expect(opened.ok && JSON.parse(opened.text).id).toBe(a.id);
+      expect(workspace.getView().activeId).toBe(a.id);
+      expect(await workspace.handleMcp({ tool: "get_scene" })).toEqual({ ok: true, text: edited });
+      expect(workspace.getView().tabs.map((tab) => tab.id)).toEqual([a.id, b.id]);
     });
   });
 

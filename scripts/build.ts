@@ -53,6 +53,7 @@ writeFileSync(join(buildWebDir, "app.css"), `${excalidrawCss}\n${shellCss}\n`, "
 cpSync(join(webDir, "index.html"), join(buildWebDir, "index.html"));
 cpSync(join(webDir, "editor.html"), join(buildWebDir, "editor.html"));
 cpSync(join(webDir, "drawium.svg"), join(buildWebDir, "drawium.svg"));
+cpSync(join(webDir, "editor-assets.js"), join(buildWebDir, "editor-assets.js"));
 
 const fontsSrc = join(excalidrawProdDir, "fonts");
 const fontsDst = join(buildWebDir, "assets", "fonts");
@@ -64,37 +65,25 @@ for (const family of readdirSync(fontsSrc)) {
   cpSync(join(fontsSrc, family), join(fontsDst, family), { recursive: true });
 }
 
-console.log("[3/3] Bundling Electron main and preload...");
-const mainResult = await Bun.build({
-  entrypoints: [join(electronDir, "main.ts")],
+console.log("[3/3] Bundling Electron main, preload, and MCP server...");
+const electronResult = await Bun.build({
+  entrypoints: ["main.ts", "preload.ts", "mcp-server.ts", "mcp-socket.ts"].map((entry) => join(electronDir, entry)),
   outdir: buildElectronDir,
   target: "node",
   format: "cjs",
   minify: true,
   external: ["electron"],
-  naming: "main.cjs",
+  naming: "[name].cjs",
 });
-if (!mainResult.success) {
-  for (const log of mainResult.logs) {
+if (!electronResult.success) {
+  for (const log of electronResult.logs) {
     console.error(log);
   }
   process.exit(1);
 }
 
-const preloadResult = await Bun.build({
-  entrypoints: [join(electronDir, "preload.ts")],
-  outdir: buildElectronDir,
-  target: "node",
-  format: "cjs",
-  minify: true,
-  external: ["electron"],
-  naming: "preload.cjs",
-});
-if (!preloadResult.success) {
-  for (const log of preloadResult.logs) {
-    console.error(log);
-  }
-  process.exit(1);
+for (const [name, dependency] of [["mcp-sdk", "@modelcontextprotocol/sdk"], ["zod", "zod"]]) {
+  cpSync(join(root, "node_modules", dependency, "LICENSE"), join(buildElectronDir, `${name}.LICENSE`));
 }
 
 console.log("Build complete: build/web + build/electron");
