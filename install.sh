@@ -200,6 +200,16 @@ if [ ! -x "$TMP_DIR/extract/drawium" ]; then
   exit 1
 fi
 
+if command -v ldd >/dev/null 2>&1; then
+  MISSING_RUNTIME="$(LC_ALL=C ldd "$TMP_DIR/extract/drawium" 2>&1 |
+    awk '/=> not found|version .* not found|Error loading shared library/')"
+  if [ -n "$MISSING_RUNTIME" ]; then
+    printf 'Drawium needs these Linux runtime libraries or library versions:\n%s\n' "$MISSING_RUNTIME" >&2
+    echo "Install them with your distribution’s package manager, then run the installer again." >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "$BIN_DIR" "$APPS_DIR" "$MIME_DIR/packages"
 if [ -d "$INSTALL_DIR" ]; then
   OLD_DIR="$TMP_DIR/previous"

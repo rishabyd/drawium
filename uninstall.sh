@@ -53,6 +53,9 @@ if [ -e "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ]; then
 fi
 
 echo "Uninstalling Drawium..."
+if [ -f "$INSTALL_DIR/file-icon.sh" ]; then
+  sh "$INSTALL_DIR/file-icon.sh" remove
+fi
 rm -rf -- "$INSTALL_DIR" "$DATA_HOME/drawium/runtime"
 rm -f -- "$BIN_DIR/drawium" "$APPS_DIR/drawium.desktop" "$MIME_DIR/packages/drawium.xml"
 

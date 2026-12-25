@@ -12,11 +12,21 @@ Drawium is an offline desktop editor for `.excalidraw` files on Linux, built wit
 
 ## Install
 
-Linux x64. Run the installer, then open **Drawium** from your app menu.
+Drawium targets glibc-based Linux x64 on Wayland with GNOME or KDE Plasma. Run the installer, then open **Drawium** from your app menu.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/rishabyd/drawium/main/install.sh | sh
 ```
+
+## File icon
+
+To show the [official Excalidraw artwork](https://github.com/excalidraw/excalidraw/blob/530249037255868350dc5365b252ccddfa93e04d/public/favicon.svg) on `.excalidraw` files in your file manager, run:
+
+```sh
+drawium file-icon
+```
+
+This installs into the shared Linux icon theme used by GNOME and Plasma. From the checkout, run `sh scripts/file-icon.sh`.
 
 ## Update
 

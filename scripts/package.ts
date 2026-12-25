@@ -23,6 +23,7 @@ const buildDir = join(root, "build");
 const electronDistDir = join(root, "node_modules", "electron", "dist");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   name: string;
+  desktopName: string;
   version: string;
 };
 
@@ -211,6 +212,7 @@ writeFileSync(
   `${JSON.stringify(
     {
       name: pkg.name,
+      desktopName: pkg.desktopName,
       version: pkg.version,
       main: "build/electron/main.cjs",
     },
@@ -280,6 +282,9 @@ cpSync(join(root, "uninstall.sh"), uninstallScriptPath);
 chmodSync(uninstallScriptPath, 0o755);
 
 cpSync(join(root, "install.sh"), join(stageDir, "update.sh"));
+for (const file of ["file-icon.sh", "excalidraw-file-icon.svg", "excalidraw-file-icon.LICENSE"]) {
+  cpSync(join(root, "scripts", file), join(stageDir, file));
+}
 
 const compressorCmd =
   codec === "xz"

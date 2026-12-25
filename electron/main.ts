@@ -43,21 +43,6 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-// GPU acceleration & native Wayland on GNOME.
-if (process.env.WAYLAND_DISPLAY || process.env.WAYLAND_SOCKET) {
-  app.commandLine.appendSwitch("ozone-platform", "wayland");
-  const existingFeatures = app.commandLine.getSwitchValue("enable-features");
-  const feature = "WaylandUnscaledTouchpadScrolling";
-  if (!existingFeatures.split(",").includes(feature)) {
-    app.commandLine.appendSwitch(
-      "enable-features",
-      existingFeatures ? `${existingFeatures},${feature}` : feature,
-    );
-  }
-}
-app.commandLine.appendSwitch("enable-gpu-rasterization");
-app.commandLine.appendSwitch("ignore-gpu-blocklist");
-
 const MIME_BY_EXT: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -513,7 +498,7 @@ function createWindow(): void {
   void mainWindow.loadURL("drawium://app/");
 }
 
-function runMaintenance(command: "update" | "uninstall"): number {
+function runPackagedCommand(command: "update" | "uninstall" | "file-icon"): number {
   if (!app.isPackaged) {
     console.error(`[drawium] ${command} is available in the packaged app.`);
     return 1;
@@ -539,20 +524,25 @@ function runMaintenance(command: "update" | "uninstall"): number {
 
 app.setName("drawium");
 const command = process.argv[app.isPackaged ? 1 : 2];
-const primaryInstance = app.requestSingleInstanceLock({ paths: initialCliPaths });
-if (command === "update" || command === "uninstall") {
-  if (!primaryInstance) {
-    console.error(`[drawium] Quit Drawium before running drawium ${command}.`);
-    app.exit(1);
-  } else if (process.argv.length !== (app.isPackaged ? 2 : 3)) {
+const hasWayland = Boolean(process.env.WAYLAND_DISPLAY || process.env.WAYLAND_SOCKET ||
+  process.env.XDG_SESSION_TYPE === "wayland");
+if (command === "update" || command === "uninstall" || command === "file-icon") {
+  if (process.argv.length !== (app.isPackaged ? 2 : 3)) {
     console.error(`Usage: drawium ${command}`);
     app.exit(1);
+  } else if (command !== "file-icon" && !app.requestSingleInstanceLock({ paths: initialCliPaths })) {
+    console.error(`[drawium] Quit Drawium before running drawium ${command}.`);
+    app.exit(1);
   } else {
-    app.exit(runMaintenance(command));
+    app.exit(runPackagedCommand(command));
   }
-} else if (!primaryInstance) {
+} else if (!hasWayland) {
+  console.error("[drawium] Open Drawium from a Wayland session.");
+  app.exit(1);
+} else if (!app.requestSingleInstanceLock({ paths: initialCliPaths })) {
   app.quit();
 } else {
+  app.commandLine.appendSwitch("ozone-platform", "wayland");
   app.on("second-instance", (_event, argv, cwd, additionalData) => {
     const data = additionalData as { paths?: string[] } | undefined;
     const files = Array.isArray(data?.paths)
