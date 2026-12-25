@@ -6,7 +6,12 @@ const coordinate = z.number().min(-1_000_000).max(1_000_000);
 const dimension = coordinate.min(0);
 const fontSize = z.number().min(1).max(1000);
 const color = z.string().regex(/^(transparent|#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8}))$/i);
-const label = z.object({ text: z.string().max(4000), fontSize: fontSize.optional() });
+const label = z.object({
+  text: z.string().max(4000),
+  fontSize: fontSize.optional(),
+  fontFamily: z.union([z.literal(2), z.literal(3), z.literal(5)]).optional()
+    .describe("2 for sans-serif, 3 for monospace, 5 for handwritten."),
+});
 const styling = {
   strokeColor: color.optional(),
   backgroundColor: color.optional(),
@@ -20,7 +25,7 @@ const position = { id, x: coordinate, y: coordinate, ...styling };
 const arrowhead = z.enum(["arrow", "bar", "dot", "triangle"]).nullable().optional();
 const binding = z.object({ elementId: id }).nullable().optional();
 
-export const diagram = z.array(z.union([
+const shape = z.union([
   z.object({
     ...position,
     type: z.enum(["rectangle", "ellipse", "diamond"]),
@@ -40,6 +45,11 @@ export const diagram = z.array(z.union([
     endBinding: binding,
     label: label.optional(),
   }),
+]);
+
+export const drawingStep = z.array(shape).min(1).max(16);
+export const diagram = z.array(z.union([
+  shape,
   z.object({ type: z.literal("cameraUpdate") }),
   z.object({ type: z.literal("delete"), ids: z.string().max(16_384) }),
 ])).min(1).max(1000);
@@ -50,6 +60,8 @@ export const mcpRequest = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("list_tabs") }),
   z.object({ tool: z.literal("open_drawing"), path: drawingPath }),
   z.object({ tool: z.literal("get_scene"), tabId: id.optional() }),
+  z.object({ tool: z.literal("start_drawing"), title: drawingTitle.optional() }),
+  z.object({ tool: z.literal("add_elements"), tabId: id, elements: drawingStep, follow: z.boolean().optional() }),
   z.object({ tool: z.literal("create_drawing"), title: drawingTitle.optional(), elements: diagram }),
 ]);
 

@@ -68,6 +68,7 @@ function connectEditor(workspace: Workspace, id: string, setTheme: EditorHandle[
   let currentContent = content;
   const handle: EditorHandle = {
     read: () => ({ content: currentContent, snapshot: current }), snapshot: () => current,
+    addElements: () => [],
     focus() {}, isInteracting: () => false, setInteractive() {}, setRecent() {},
     setTheme,
     setLibrary: async () => {},

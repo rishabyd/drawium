@@ -365,13 +365,14 @@ export class Workspace {
     return tab;
   }
 
-  newTab(): void {
+  newTab(title?: string): Tab | undefined {
     if (!this.ready || this.blocked) {
       return;
     }
-    const tab = this.makeTab();
+    const tab = this.makeTab(title ? { title } : {});
     this.tabs.push(tab);
     this.select(tab.id);
+    return tab;
   }
 
   select(id: string): void {
@@ -929,6 +930,21 @@ export class Workspace {
     }
   }
 
+  private waitForMcpEditor(tab: Tab): Promise<void> {
+    if (tab.initialized || tab.error) return Promise.resolve();
+    return new Promise((resolve) => {
+      const finish = () => {
+        window.clearTimeout(timeout);
+        unsubscribe();
+        resolve();
+      };
+      const timeout = window.setTimeout(finish, 5000);
+      const unsubscribe = this.subscribe(() => {
+        if (tab.initialized || tab.error || this.find(tab.id) !== tab || this.blocked) finish();
+      });
+    });
+  }
+
   async handleMcp(request: McpRequest): Promise<McpReply> {
     const ok = (value: unknown): McpReply => ({ ok: true, text: JSON.stringify(value) });
     const tabInfo = ({ id, title, path, dirty }: Tab) => ({ id, title, path, dirty });
@@ -965,6 +981,24 @@ export class Workspace {
         const tab = this.addDocument(result.doc);
         this.select(tab.id);
         return ok(tabInfo(tab));
+      }
+      case "start_drawing": {
+        const tab = this.newTab(request.title);
+        if (!tab) return { ok: false, error: "Finish the open Drawium dialog first." };
+        return ok({ tabId: tab.id, title: tab.title });
+      }
+      case "add_elements": {
+        if (this.blocked) return { ok: false, error: "Finish the open Drawium dialog first." };
+        const tab = this.find(request.tabId);
+        if (!tab) return { ok: false, error: "Drawing tab not found." };
+        if (!tab.mounted) return { ok: false, error: "Open the tab in Drawium before adding elements." };
+        await this.waitForMcpEditor(tab);
+        if (this.find(tab.id) !== tab) return { ok: false, error: "The tab was closed." };
+        if (this.blocked || tab.busy) return { ok: false, error: "The drawing is busy. Try this step again shortly." };
+        if (!tab.initialized || !tab.editor) return { ok: false, error: tab.error ?? "The drawing is still loading." };
+        const addedIds = tab.editor.addElements(request.elements, request.follow ?? true);
+        this.refreshSnapshot(tab);
+        return ok({ tabId: tab.id, addedIds });
       }
       case "create_drawing": {
         const { serializeDiagram } = await import("./mcp-drawing");

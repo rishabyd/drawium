@@ -1,3 +1,4 @@
+import type { McpRequest } from "../electron/mcp-schema";
 import type { DocumentSnapshot } from "./document-state";
 
 export type Theme = "light" | "dark";
@@ -11,6 +12,7 @@ export interface EditorData {
 export interface EditorHandle {
   read(): EditorData | null;
   snapshot(): DocumentSnapshot | null;
+  addElements(elements: Extract<McpRequest, { tool: "add_elements" }>["elements"], follow: boolean): string[];
   focus(): void;
   isInteracting(): boolean;
   setInteractive(value: boolean): void;

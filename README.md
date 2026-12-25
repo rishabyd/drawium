@@ -118,16 +118,20 @@ If Claude Code reports that the folder is untrusted, open `claude` in your proje
 
 ### Try it
 
-Start a new client session and ask “Use Drawium to draw a login flow in a new tab.” If your client cannot find `drawium`, use the absolute path printed by `command -v drawium` in its server command.
+Start a new client session and ask “Draw a login flow live in Drawium. Open a blank tab first, add a few elements at a time, and connect the boxes as you go.” Each drawing step appears in the same editable tab and has its own undo step.
+
+If your client cannot find `drawium`, use the absolute path printed by `command -v drawium` in its server command.
 
 | Tool | What it does |
 | --- | --- |
 | `list_tabs` | Lists the open tabs and identifies the active one. |
 | `open_drawing` | Opens an absolute `.excalidraw` path or focuses its existing tab. |
 | `get_scene` | Reads a tab's current drawing, including unsaved edits. |
-| `create_drawing` | Creates a new unsaved tab with editable shapes, text, and arrows. |
+| `start_drawing` | Opens an empty tab and returns the ID for a live drawing. |
+| `add_elements` | Adds one step to that tab, with arrows that can attach to earlier shapes. |
+| `create_drawing` | Opens a complete editable diagram in a new unsaved tab. |
 
-The server uses a private local socket and stays available until Drawium quits. The client you connect can read your drawings. Drawium accepts basic [Excalidraw MCP](https://github.com/excalidraw/excalidraw-mcp) element JSON, including labeled shapes and arrow bindings. Drawium fits the canvas to the drawing when it opens.
+The server uses a private local socket and stays available until Drawium quits. The client you connect can read your drawings. Drawium accepts basic [Excalidraw MCP](https://github.com/excalidraw/excalidraw-mcp) element JSON, including labeled shapes and arrow bindings. Set `fontFamily` to `3` on text or labels for monospace.
 
 ## Update
 

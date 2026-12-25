@@ -1,8 +1,9 @@
-import { Excalidraw, MainMenu, loadFromBlob, restore, restoreLibraryItems, serializeAsJSON } from "@excalidraw/excalidraw";
+import { CaptureUpdateAction, Excalidraw, MainMenu, loadFromBlob, restore, restoreLibraryItems, serializeAsJSON } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI, LibraryItems } from "@excalidraw/excalidraw/types";
 import { useEffect, useRef, useState } from "react";
 import type { DragEvent as ReactDragEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { appendDiagram } from "./mcp-drawing";
 import { captureDocument } from "./document-state";
 import { shortcutAction } from "./editor-bridge";
 import type { EditorHandle, Theme, WorkspaceAction } from "./editor-bridge";
@@ -60,6 +61,21 @@ const handle: EditorHandle = {
     };
   },
   snapshot: getSnapshot,
+  addElements(shapes, follow) {
+    if (!api || !editorReady) throw new Error("The drawing is still loading.");
+    const state = api.getAppState();
+    if (pointerDown || state.editingTextElement || state.editingLinearElement) {
+      throw new Error("Finish the current edit before adding the next drawing step.");
+    }
+    const { elements, addedIds } = appendDiagram(api.getSceneElementsIncludingDeleted(), shapes);
+    api.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+    if (follow && interactive) {
+      api.scrollToContent(elements.filter(({ isDeleted }) => !isDeleted), {
+        fitToViewport: true, viewportZoomFactor: 0.8, animate: false,
+      });
+    }
+    return addedIds;
+  },
   focus() {
     if (interactive && editorReady) {
       api?.refresh();
