@@ -16,7 +16,8 @@ const api = {
   clearRecovery: (tabId: string) => ipcRenderer.invoke("drawium:recovery-clear", tabId),
   saveSession: (session: { tabs: { id: string; path: string | null; title: string }[]; activeTabId: string | null }) =>
     ipcRenderer.invoke("drawium:session-save", session),
-  saveSettings: (settings: DrawiumSettings) => ipcRenderer.invoke("drawium:settings-save", settings),
+  saveSettings: (settings: DrawiumSettings, disableTemporary = false) =>
+    ipcRenderer.invoke("drawium:settings-save", settings, disableTemporary),
   saveLibrary: (content: string) => ipcRenderer.invoke("drawium:library-save", content),
   setTitle: (title: string) => ipcRenderer.send("drawium:set-title", title),
   setThemeBg: (theme: "light" | "dark") => ipcRenderer.send("drawium:set-theme", theme),
@@ -27,6 +28,11 @@ const api = {
   isMaximized: () => ipcRenderer.invoke("drawium:win-is-maximized") as Promise<boolean>,
   pathForFile: (file: File) => webUtils.getPathForFile(file),
   rendererReady: () => ipcRenderer.send("drawium:renderer-ready"),
+  onMcpStatus: (callback: (temporary: boolean, error?: string) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, temporary: boolean, error?: string) => callback(temporary, error);
+    ipcRenderer.on("drawium:mcp-status", listener);
+    return () => ipcRenderer.removeListener("drawium:mcp-status", listener);
+  },
   onMcpRequest: (callback: (request: McpRequest) => Promise<McpReply>) => {
     const listener = (_event: Electron.IpcRendererEvent, id: number, request: McpRequest) => {
       void callback(request).then((reply) => ipcRenderer.send("drawium:mcp-response", id, reply))

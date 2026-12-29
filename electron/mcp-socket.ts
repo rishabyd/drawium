@@ -6,7 +6,7 @@ import { mcpRequest } from "./mcp-schema";
 import type { McpReply, McpRequest } from "./mcp-schema";
 
 const maxBytes = 32 * 1024 * 1024;
-const connectionHelp = "Could not connect to Drawium. Run drawium --enable-mcp in your Wayland session.";
+const connectionHelp = "Could not connect to Drawium. Enable MCP access in Drawium Settings or run drawium --enable-mcp in your Wayland session.";
 
 function socketPath(): string {
   if (!process.env.XDG_RUNTIME_DIR) {

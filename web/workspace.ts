@@ -150,8 +150,8 @@ export class Workspace {
     this.afterOperation();
   }
 
-  async saveSettings(settings: DrawiumSettings): Promise<void> {
-    const result = await this.host.saveSettings(settings);
+  async saveSettings(settings: DrawiumSettings, disableTemporary = false): Promise<void> {
+    const result = await this.host.saveSettings(settings, disableTemporary);
     if (!result.ok) {
       throw new Error(result.error ?? "Could not save settings");
     }

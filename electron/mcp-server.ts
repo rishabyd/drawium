@@ -8,7 +8,7 @@ import { callWorkspace } from "./mcp-socket";
 
 async function runMcpServer(): Promise<void> {
   const server = new McpServer({ name: "drawium", version }, {
-    instructions: "Open Drawium with `drawium --enable-mcp`. For live drawing, call start_drawing before " +
+    instructions: "Enable MCP access in Drawium Settings or run `drawium --enable-mcp` for this session. For live drawing, call start_drawing before " +
       "sending any shapes. Then call add_elements separately for each small section as you work. " +
       "Wait for each reply before adding the next section, including connections to earlier shapes. " +
       "Use create_drawing to import an already complete diagram and get_scene to check the live canvas.",

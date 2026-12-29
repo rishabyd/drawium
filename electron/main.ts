@@ -103,7 +103,8 @@ let allowClose = false;
 let rendererReady = false;
 const pendingOpenPaths: string[] = [];
 
-let mcpStarting: Promise<void> | null = null;
+let mcpServer: import("node:http").Server | null = null;
+let mcpQueue = Promise.resolve();
 let mcpRequestId = 0;
 const mcpPending = new Map<number, (reply: McpReply) => void>();
 
@@ -131,21 +132,56 @@ async function dispatchMcp(request: McpRequest): Promise<McpReply> {
   });
 }
 
-function enableMcp(): void {
-  if (mcpStarting) return;
-  mcpStarting = (async () => {
-    const { listenForMcp }: typeof import("./mcp-socket") = require(join(dirname(preloadPath), "mcp-socket.cjs"));
-    const server = await listenForMcp(dispatchMcp);
-    const close = () => {
-      server.close();
-      server.closeAllConnections();
-    };
-    if (!mainWindow) close();
-    else app.once("will-quit", close);
-    server.on("error", (error) => console.error("[drawium:mcp]", error.message));
-  })().catch((error) => {
-    console.error("[drawium:mcp]", formatError(error).error);
-    mcpStarting = null;
+function queueMcp(operation: () => Promise<void>): Promise<void> {
+  const result = mcpQueue.then(operation);
+  mcpQueue = result.catch(() => {});
+  return result;
+}
+
+function stopMcp(): void {
+  const server = mcpServer;
+  mcpServer = null;
+  server?.close();
+  server?.closeAllConnections();
+  for (const finish of mcpPending.values()) {
+    finish({ ok: false, error: "MCP access was disabled." });
+  }
+}
+
+function reportMcpError(error: unknown): void {
+  temporaryMcp = false;
+  const message = `MCP unavailable: ${formatError(error).error} Retry in Settings or run drawium --enable-mcp.`;
+  console.error("[drawium:mcp]", message);
+  mainWindow?.webContents.send("drawium:mcp-status", false, message);
+}
+
+async function startMcp(): Promise<void> {
+  if (mcpServer?.listening || !mainWindow) return;
+  const { listenForMcp }: typeof import("./mcp-socket") = require(join(dirname(preloadPath), "mcp-socket.cjs"));
+  const server = await listenForMcp(dispatchMcp);
+  mcpServer = server;
+  server.on("error", (error) => {
+    if (mcpServer !== server) return;
+    stopMcp();
+    reportMcpError(error);
+  });
+  if (!mainWindow) stopMcp();
+}
+
+async function applyMcpSettings(persistent: boolean): Promise<void> {
+  if (persistent) temporaryMcp = false;
+  if (persistent || temporaryMcp) {
+    await startMcp();
+  } else {
+    stopMcp();
+  }
+  mainWindow?.webContents.send("drawium:mcp-status", temporaryMcp);
+}
+
+function refreshMcp(requestTemporary = false): void {
+  void queueMcp(async () => {
+    if (requestTemporary) temporaryMcp = true;
+    await applyMcpSettings(loadSettings(paths).mcpEnabled).catch(reportMcpError);
   });
 }
 
@@ -263,9 +299,16 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle("drawium:settings-save", async (_event, settings: DrawiumSettings) => {
+  ipcMain.handle("drawium:settings-save", async (event, settings: DrawiumSettings, disableTemporary: boolean) => {
+    if (!event.senderFrame || event.senderFrame !== mainWindow?.webContents.mainFrame) {
+      return { ok: false, error: "Invalid settings sender" };
+    }
     try {
-      await saveSettings(paths, settings);
+      await queueMcp(async () => {
+        await saveSettings(paths, settings);
+        if (disableTemporary) temporaryMcp = false;
+        await applyMcpSettings(settings.mcpEnabled).catch(reportMcpError);
+      });
       return { ok: true };
     } catch (err) {
       return { ok: false, ...formatError(err) };
@@ -274,6 +317,7 @@ function registerIpc(): void {
 
   ipcMain.on("drawium:renderer-ready", () => {
     rendererReady = true;
+    refreshMcp();
     for (const path of pendingOpenPaths.splice(0)) {
       mainWindow?.webContents.send("drawium:open-requested", path);
     }
@@ -581,7 +625,7 @@ function runPackagedCommand(command: "update" | "uninstall" | "file-icon"): numb
 
 app.setName("drawium");
 const command = process.argv[app.isPackaged ? 1 : 2];
-let enableMcpRequested = process.argv.slice(app.isPackaged ? 1 : 2).includes("--enable-mcp");
+let temporaryMcp = process.argv.slice(app.isPackaged ? 1 : 2).includes("--enable-mcp");
 const hasWayland = Boolean(process.env.WAYLAND_DISPLAY || process.env.WAYLAND_SOCKET ||
   process.env.XDG_SESSION_TYPE === "wayland");
 if (command === "-h" || command === "--help") {
@@ -595,7 +639,7 @@ Commands
   mcp          Run the local MCP server over stdio
 
 Options
-  --enable-mcp   Allow an MCP client to access the workspace
+  --enable-mcp   Allow MCP for this session (use Settings for automatic startup)
   -h, --help     Show this help
   -v, --version  Show the Drawium version`);
   app.exit(0);
@@ -634,15 +678,15 @@ Options
 } else if (!hasWayland) {
   console.error("[drawium] Open Drawium from a Wayland session.");
   app.exit(1);
-} else if (!app.requestSingleInstanceLock({ paths: initialCliPaths, enableMcp: enableMcpRequested })) {
+} else if (!app.requestSingleInstanceLock({ paths: initialCliPaths, enableMcp: temporaryMcp })) {
   app.quit();
 } else {
   app.commandLine.appendSwitch("ozone-platform", "wayland");
   app.on("second-instance", (_event, argv, cwd, additionalData) => {
     const data = additionalData as { paths?: string[]; enableMcp?: boolean } | undefined;
     if (data?.enableMcp) {
-      enableMcpRequested = true;
-      if (mainWindow) enableMcp();
+      if (rendererReady) refreshMcp(true);
+      else temporaryMcp = true;
     }
     const files = Array.isArray(data?.paths)
       ? data.paths.filter((path) => typeof path === "string" && isExcalidrawPath(path))
@@ -679,7 +723,7 @@ Options
     registerProtocol();
     registerIpc();
     createWindow();
-    if (enableMcpRequested) enableMcp();
+    app.once("will-quit", stopMcp);
   });
 }
 

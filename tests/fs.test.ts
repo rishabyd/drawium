@@ -9,6 +9,7 @@ import {
   loadRecentFiles,
   loadRecovery,
   loadSession,
+  loadSettings,
   loadTabRecoveries,
   normalizeSavePath,
   pushRecentFile,
@@ -19,6 +20,7 @@ import {
   saveRecovery,
   saveRecoveryAsync,
   saveSessionAsync,
+  saveSettings,
   saveTabRecoveryAsync,
   xdgPaths,
 } from "../electron/fs";
@@ -35,6 +37,25 @@ function withTempDir(fn: (dir: string) => void): void {
 }
 
 describe("drawium local file storage", () => {
+  test("MCP requires an explicit opt-in and persists across settings loads", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "drawium-settings-"));
+    try {
+      const paths = xdgPaths({ HOME: dir });
+      expect(loadSettings(paths).mcpEnabled).toBe(false);
+      const settings = { appearance: "dark", restoreTabs: false } as const;
+      await saveSettings(paths, { ...settings, mcpEnabled: true });
+      expect(loadSettings(paths)).toEqual({ ...settings, mcpEnabled: true });
+      await saveSettings(paths, { ...settings, mcpEnabled: false });
+      expect(loadSettings(paths).mcpEnabled).toBe(false);
+      for (const legacy of [settings, { ...settings, mcpEnabled: "true" }]) {
+        writeFileSync(paths.settingsFile, JSON.stringify(legacy));
+        expect(loadSettings(paths)).toEqual({ ...settings, mcpEnabled: false });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("preserves full .excalidraw JSON payload verbatim across save/open", () => {
     withTempDir((dir) => {
       const input = join(dir, "input.excalidraw");

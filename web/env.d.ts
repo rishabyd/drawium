@@ -85,7 +85,7 @@ interface DrawiumHost {
   }): Promise<{ ok: boolean }>;
   clearRecovery(tabId: string): Promise<{ ok: boolean }>;
   saveSession(session: DrawiumSession): Promise<{ ok: boolean; error?: string }>;
-  saveSettings(settings: import("../settings").DrawiumSettings): Promise<{ ok: boolean; error?: string }>;
+  saveSettings(settings: import("../settings").DrawiumSettings, disableTemporary?: boolean): Promise<{ ok: boolean; error?: string }>;
   saveLibrary(content: string): Promise<{ ok: boolean }>;
   setTitle(title: string): void;
   setThemeBg(theme: "light" | "dark"): void;
@@ -96,6 +96,7 @@ interface DrawiumHost {
   isMaximized(): Promise<boolean>;
   pathForFile(file: File): string;
   rendererReady(): void;
+  onMcpStatus(callback: (temporary: boolean, error?: string) => void): () => void;
   onMcpRequest(callback: (request: import("../electron/mcp-schema").McpRequest) =>
     Promise<import("../electron/mcp-schema").McpReply>): () => void;
   onOpenRequested(callback: (path: string) => void): () => void;

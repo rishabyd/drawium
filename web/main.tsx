@@ -8,7 +8,12 @@ const host = window.drawiumHost;
 const workspace = new Workspace(host);
 window.drawiumWorkspace = workspace.bridge;
 
-function SettingsDialog({ settings, appVersion }: { settings: DrawiumSettings; appVersion: string }) {
+function SettingsDialog({ settings, appVersion, temporaryMcp }: {
+  settings: DrawiumSettings;
+  appVersion: string;
+  temporaryMcp: boolean;
+}) {
+  const [disableTemporary, setDisableTemporary] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
@@ -22,7 +27,7 @@ function SettingsDialog({ settings, appVersion }: { settings: DrawiumSettings; a
     setSaving(true);
     setError(null);
     try {
-      await workspace.saveSettings(draft);
+      await workspace.saveSettings(draft, disableTemporary);
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
       setSaving(false);
@@ -69,7 +74,24 @@ function SettingsDialog({ settings, appVersion }: { settings: DrawiumSettings; a
               <option value="blank">Start with a blank drawing</option>
             </select>
           </label>
+          <label>
+            MCP access
+            <select
+              aria-describedby="drawium-mcp-help"
+              value={draft.mcpEnabled ? "enabled" : temporaryMcp && !disableTemporary ? "temporary" : "disabled"}
+              onChange={(event) => {
+                const mode = event.currentTarget.value;
+                setDisableTemporary(mode === "disabled");
+                setDraft({ ...draft, mcpEnabled: mode === "enabled" });
+              }}
+            >
+              {temporaryMcp && <option value="temporary">This session only</option>}
+              <option value="disabled">Disabled</option>
+              <option value="enabled">Enabled on startup</option>
+            </select>
+          </label>
         </fieldset>
+        <p id="drawium-mcp-help">Local AI agents can read and edit drawings, including unsaved changes. Enabling access takes effect now and on each launch.</p>
         <p id="drawium-startup-help">Drawings you open from the file manager and unsaved recovery files still open at startup.</p>
         {error && <p role="alert">{error}</p>}
         <div className="drawium-dialog-actions">
@@ -84,6 +106,7 @@ function SettingsDialog({ settings, appVersion }: { settings: DrawiumSettings; a
 
 function App() {
   const view = useSyncExternalStore(workspace.subscribe, workspace.getView);
+  const [temporaryMcp, setTemporaryMcp] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const draggedTab = useRef<string | null>(null);
   const tabStrip = useRef<HTMLDivElement | null>(null);
@@ -97,6 +120,10 @@ function App() {
     systemAppearance.addEventListener("change", syncSystemTheme);
     void host.isMaximized().then(setMaximized);
     const unsubMax = host.onMaximizedChanged(setMaximized);
+    const unsubMcpStatus = host.onMcpStatus((temporary, error) => {
+      setTemporaryMcp(temporary);
+      if (error) workspace.notify(error, 8000);
+    });
     const unsubMcp = host.onMcpRequest((request) => workspace.handleMcp(request));
     const unsubOpen = host.onOpenRequested((path) => workspace.queueOpenPath(path));
     const unsubClose = host.onCloseRequested(() => workspace.requestQuit());
@@ -115,6 +142,7 @@ function App() {
     return () => {
       unsubMax();
       unsubMcp();
+      unsubMcpStatus();
       unsubOpen();
       unsubClose();
       systemAppearance.removeEventListener("change", syncSystemTheme);
@@ -309,7 +337,7 @@ function App() {
           </section>
         </div>
       )}
-      {view.settingsOpen && <SettingsDialog settings={view.settings} appVersion={view.appVersion} />}
+      {view.settingsOpen && <SettingsDialog temporaryMcp={temporaryMcp} settings={view.settings} appVersion={view.appVersion} />}
       {view.toast && <div className="drawium-toast" role="status">{view.toast}</div>}
     </div>
   );

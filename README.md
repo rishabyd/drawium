@@ -34,6 +34,8 @@ This installs into the shared Linux icon theme used by GNOME and Plasma. From th
 
 Drawium supports local MCP connections from OpenCode, Codex, and Claude Code.
 
+Open **Settings** (`Ctrl+,`), set **MCP access** to **Enabled on startup**, and click **Save**. Access starts immediately and returns whenever Drawium opens. Choose **Disabled** and save to stop access immediately. Local agents with access can read and edit drawings, including unsaved changes.
+
 ### Set up with your agent
 
 Paste this prompt into OpenCode, Codex, or Claude Code.
@@ -52,7 +54,7 @@ Use the setup for the client I'm running:
 - Codex: codex mcp add drawium --env XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" -- drawium mcp
 - Claude Code: claude mcp add --transport stdio --scope user drawium -- drawium mcp
 
-Preserve my other MCP entries. Enable workspace access with
+Preserve my other MCP entries. If workspace access is off, enable it temporarily with
 `drawium --enable-mcp` in my Wayland session if you can launch it there.
 If you can't, tell me to run it in my desktop terminal. For Codex, if
 XDG_RUNTIME_DIR is missing, ask me for its value from that terminal.
@@ -65,13 +67,13 @@ me how to finish and what you verified so far.
 
 ### Set up manually
 
-Open a terminal in the same Wayland session and enable access for the current Drawium session.
+For temporary access only, run this in your Wayland session:
 
 ```sh
 drawium --enable-mcp
 ```
 
-Keep Drawium open and follow the steps for your client in a second terminal. Run the registration command once. Run `drawium --enable-mcp` again each time you start a new Drawium session that needs MCP access.
+Keep Drawium open and register it once per client. Restarting your agent does not require registration again. The command above applies only until Drawium quits and does not change your saved preference.
 
 #### OpenCode
 
@@ -131,7 +133,7 @@ If your client cannot find `drawium`, use the absolute path printed by `command 
 | `add_elements` | Adds one step to that tab, with arrows that can attach to earlier shapes. |
 | `create_drawing` | Opens a complete editable diagram in a new unsaved tab. |
 
-The server uses a private local socket and stays available until Drawium quits. The client you connect can read your drawings. Drawium accepts basic [Excalidraw MCP](https://github.com/excalidraw/excalidraw-mcp) element JSON, including labeled shapes and arrow bindings. Set `fontFamily` to `3` on text or labels for monospace.
+The server uses a private local socket while access is enabled and Drawium is running. Drawium accepts basic [Excalidraw MCP](https://github.com/excalidraw/excalidraw-mcp) element JSON, including labeled shapes and arrow bindings. Set `fontFamily` to `3` on text or labels for monospace.
 
 ## Update
 
