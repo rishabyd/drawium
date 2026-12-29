@@ -1,4 +1,5 @@
 /node_modules
 /build
 /dist
+/BENCHMARKS.txt
 /server/generated-assets.ts
