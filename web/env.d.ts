@@ -44,7 +44,6 @@ interface DrawiumInitResult {
   };
   recoveries: DrawiumRecovery[];
   recent: string[];
-  library: string | null;
   settings: import("../settings").DrawiumSettings;
   appVersion: string;
 }
@@ -86,7 +85,6 @@ interface DrawiumHost {
   clearRecovery(tabId: string): Promise<{ ok: boolean }>;
   saveSession(session: DrawiumSession): Promise<{ ok: boolean; error?: string }>;
   saveSettings(settings: import("../settings").DrawiumSettings, disableTemporary?: boolean): Promise<{ ok: boolean; error?: string }>;
-  saveLibrary(content: string): Promise<{ ok: boolean }>;
   setTitle(title: string): void;
   setThemeBg(theme: "light" | "dark"): void;
   minimize(): void;

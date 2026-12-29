@@ -10,7 +10,6 @@ import {
   canonicalSavePath,
   clearTabRecovery,
   isExcalidrawPath,
-  loadLibrary,
   loadRecentFiles,
   loadSession,
   loadSettings,
@@ -19,7 +18,6 @@ import {
   pushRecentFile,
   readDocumentAsync,
   saveDocumentAsync,
-  saveLibraryAsync,
   saveSessionAsync,
   saveSettings,
   saveTabRecoveryAsync,
@@ -284,7 +282,6 @@ function registerIpc(): void {
         canonicalPath: item.sourcePath ? canonicalDocumentPath(item.sourcePath) : null,
       })),
       recent: loadRecentFiles(paths),
-      library: loadLibrary(paths),
       settings: loadSettings(paths),
       appVersion: app.isPackaged ? app.getVersion() : version,
     };
@@ -467,15 +464,6 @@ function registerIpc(): void {
       return { ok: clearTabRecovery(paths, tabId) };
     } catch (err) {
       return { ok: false, ...formatError(err) };
-    }
-  });
-
-  ipcMain.handle("drawium:library-save", async (_event, content: string) => {
-    try {
-      await saveLibraryAsync(paths, content);
-      return { ok: true };
-    } catch {
-      return { ok: false };
     }
   });
 

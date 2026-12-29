@@ -43,13 +43,12 @@ async function withWorkspace(
   const host = {
     init: async () => ({
       docs: [doc("a"), doc("b")], openErrors: [], session: { tabs: [], activeTabId: null },
-      recoveries: [], recent: [], library: null, settings: defaultSettings, appVersion: "0.0.3", ...startup,
+      recoveries: [], recent: [], settings: defaultSettings, appVersion: "0.0.3", ...startup,
     }),
     openPath: async () => ({ ok: true, doc: { ...doc("a"), path: "/tmp/alias.excalidraw" } }),
     rendererReady() {}, setTitle() {}, setThemeBg() {},
     saveSession: async () => ({ ok: true }),
     saveSettings: async () => ({ ok: true }),
-    saveLibrary: async () => ({ ok: true }),
     clearRecovery: async (id: string) => { cleared.push(id); return { ok: true }; },
   } as unknown as DrawiumHost;
   try {
@@ -71,7 +70,6 @@ function connectEditor(workspace: Workspace, id: string, setTheme: EditorHandle[
     addElements: () => [],
     focus() {}, isInteracting: () => false, setInteractive() {}, setRecent() {},
     setTheme,
-    setLibrary: async () => {},
   };
   workspace.attachFrame(id, { contentWindow: source } as HTMLIFrameElement);
   expect(workspace.bridge.connect(id, source, handle)).not.toBeNull();

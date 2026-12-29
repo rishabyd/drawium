@@ -18,15 +18,12 @@ export interface EditorHandle {
   setInteractive(value: boolean): void;
   setTheme(theme: Theme): void;
   setRecent(paths: string[]): void;
-  setLibrary(content: string | null, version: number): Promise<void>;
 }
 
 export interface EditorInitialData {
   content: string | null;
   theme: Theme;
   recent: string[];
-  library: string | null;
-  libraryVersion: number;
 }
 
 export interface WorkspaceBridge {
@@ -35,7 +32,6 @@ export interface WorkspaceBridge {
   action(tabId: string, source: Window, action: WorkspaceAction): void;
   openPath(tabId: string, source: Window, path: string): void;
   importDrawing(tabId: string, source: Window, content: string, title?: string): void;
-  libraryChanged(tabId: string, source: Window, content: string, version: number): number;
   pathForFile(tabId: string, source: Window, file: File): string;
   error(tabId: string, source: Window, message: string): void;
   failed(tabId: string, source: Window, message: string): void;

@@ -1,5 +1,5 @@
-import { CaptureUpdateAction, Excalidraw, MainMenu, loadFromBlob, restore, restoreLibraryItems, serializeAsJSON } from "@excalidraw/excalidraw";
-import type { ExcalidrawImperativeAPI, LibraryItems } from "@excalidraw/excalidraw/types";
+import { CaptureUpdateAction, Excalidraw, MainMenu, loadFromBlob, restore, serializeAsJSON } from "@excalidraw/excalidraw";
+import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useEffect, useRef, useState } from "react";
 import type { DragEvent as ReactDragEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -20,9 +20,6 @@ let api: ExcalidrawImperativeAPI | null = null;
 let interactive = false;
 let pointerDown = false;
 let editorReady = false;
-let libraryVersion = 0;
-let applyingLibrary = false;
-let libraryQueue = Promise.resolve();
 let updateRecent: ((paths: string[]) => void) | null = null;
 let editorTheme: Theme;
 let updateTheme: ((theme: Theme) => void) | null = null;
@@ -33,18 +30,6 @@ function getSnapshot() {
     return null;
   }
   return captureDocument(api.getSceneElementsIncludingDeleted(), api.getAppState(), api.getFiles());
-}
-
-function libraryItems(content: string | null): LibraryItems {
-  if (!content) {
-    return [];
-  }
-  try {
-    const parsed = JSON.parse(content);
-    return restoreLibraryItems(parsed.libraryItems ?? parsed, "published");
-  } catch {
-    return [];
-  }
 }
 
 const handle: EditorHandle = {
@@ -101,24 +86,6 @@ const handle: EditorHandle = {
     editorTheme = theme;
     updateTheme?.(theme);
   },
-  async setLibrary(content, version) {
-    if (libraryVersion >= version || !api || !editorReady) {
-      return;
-    }
-    libraryQueue = libraryQueue.catch(() => {}).then(async () => {
-      if (libraryVersion >= version || !api) {
-        return;
-      }
-      applyingLibrary = true;
-      try {
-        await api.updateLibrary({ libraryItems: libraryItems(content), merge: false, openLibraryMenu: false });
-        libraryVersion = version;
-      } finally {
-        applyingLibrary = false;
-      }
-    });
-    await libraryQueue;
-  },
 };
 
 const initial = bridge.connect(tabId, window, handle);
@@ -126,7 +93,6 @@ if (!initial) {
   throw new Error("Drawing tab is no longer available");
 }
 root.inert = !interactive;
-libraryVersion = initial.libraryVersion;
 editorTheme = initial.theme;
 
 function send(action: WorkspaceAction) {
@@ -181,7 +147,7 @@ async function handleDrop(event: ReactDragEvent<HTMLElement>) {
     return;
   }
   // An exported PNG/SVG can carry an entire drawing. Open that scene in a new
-  // tab; replay ordinary image and library drops to the original editor.
+  // tab; replay ordinary image drops to the original editor.
   const target = event.target;
   const dataTransfer = new DataTransfer();
   dataTransfer.items.add(file);
@@ -204,7 +170,6 @@ function Editor() {
   const [recent, setRecent] = useState(initial!.recent);
   const [theme, setTheme] = useState(editorTheme);
   const [scene] = useState(() => initial!.content ? parseScene(initial!.content) : null);
-  const [library] = useState(() => libraryItems(initial!.library));
   const snapshotTimer = useRef<number | null>(null);
   useEffect(() => {
     updateRecent = setRecent;
@@ -254,7 +219,6 @@ function Editor() {
           elements: scene?.elements,
           appState: scene?.appState,
           files: scene?.files,
-          libraryItems: library,
           scrollToContent: Boolean(scene?.elements.length),
         }}
         onChange={(elements, appState, files) => {
@@ -273,12 +237,6 @@ function Editor() {
                 bridge!.change(tabId, window, snapshot);
               }
             }, 100);
-          }
-        }}
-        onLibraryChange={(items) => {
-          if (!applyingLibrary) {
-            const content = JSON.stringify({ type: "excalidrawlib", version: 2, libraryItems: items });
-            libraryVersion = bridge!.libraryChanged(tabId, window, content, libraryVersion);
           }
         }}
         aiEnabled={false}

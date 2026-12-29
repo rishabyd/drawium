@@ -1,5 +1,6 @@
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { verifyLibraryRemoval, withoutLibraryPlugin } from "./without-library";
 
 const root = resolve(import.meta.dir, "..");
 const webDir = join(root, "web");
@@ -20,6 +21,7 @@ mkdirSync(buildElectronDir, { recursive: true });
 
 console.log("[2/3] Bundling offline Excalidraw frontend + fonts...");
 const webResult = await Bun.build({
+  plugins: [withoutLibraryPlugin],
   entrypoints: [join(webDir, "main.tsx"), join(webDir, "editor.tsx")],
   outdir: buildWebDir,
   target: "browser",
@@ -43,6 +45,8 @@ if (!webResult.success) {
   }
   process.exit(1);
 }
+
+verifyLibraryRemoval();
 
 const excalidrawCss = readFileSync(join(excalidrawProdDir, "index.css"), "utf8")
   .replaceAll('url("./fonts/', 'url("/assets/fonts/')

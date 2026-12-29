@@ -24,13 +24,11 @@ import type { DrawiumSettings } from "../settings";
 export interface XdgPaths {
   configDir: string;
   stateDir: string;
-  dataDir: string;
   recoveryFile: string;
   recoveryDir: string;
   sessionFile: string;
   settingsFile: string;
   recentFile: string;
-  libraryFile: string;
 }
 
 export interface DocumentPayload {
@@ -83,17 +81,14 @@ export function xdgPaths(env: Record<string, string | undefined> = process.env):
   const home = env.HOME || homedir();
   const configDir = join(env.XDG_CONFIG_HOME || join(home, ".config"), "drawium");
   const stateDir = join(env.XDG_STATE_HOME || join(home, ".local", "state"), "drawium");
-  const dataDir = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "drawium");
   return {
     configDir,
     stateDir,
-    dataDir,
     recoveryFile: join(stateDir, "recovery.json"),
     recoveryDir: join(stateDir, "recovery"),
     sessionFile: join(stateDir, "session.json"),
     settingsFile: join(configDir, "settings.json"),
     recentFile: join(configDir, "recent.json"),
-    libraryFile: join(dataDir, "library.json"),
   };
 }
 
@@ -645,24 +640,4 @@ export async function saveSettings(paths: XdgPaths, settings: DrawiumSettings): 
   const { appearance, restoreTabs, mcpEnabled } = settings;
   const content = JSON.stringify({ appearance, restoreTabs, mcpEnabled }, null, 2);
   await withFileQueue(resolve(paths.settingsFile), () => atomicWriteAsync(paths.settingsFile, content));
-}
-
-export function loadLibrary(paths: XdgPaths): string | null {
-  try {
-    if (!existsSync(paths.libraryFile)) {
-      return null;
-    }
-    return readFileSync(paths.libraryFile, "utf8");
-  } catch {
-    return null;
-  }
-}
-
-export function saveLibrary(paths: XdgPaths, content: string): void {
-  JSON.parse(content);
-  atomicWrite(paths.libraryFile, content);
-}
-
-export async function saveLibraryAsync(paths: XdgPaths, content: string): Promise<void> {
-  await withFileQueue(resolve(paths.libraryFile), () => atomicWriteAsync(paths.libraryFile, content));
 }

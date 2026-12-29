@@ -18,7 +18,6 @@ const api = {
     ipcRenderer.invoke("drawium:session-save", session),
   saveSettings: (settings: DrawiumSettings, disableTemporary = false) =>
     ipcRenderer.invoke("drawium:settings-save", settings, disableTemporary),
-  saveLibrary: (content: string) => ipcRenderer.invoke("drawium:library-save", content),
   setTitle: (title: string) => ipcRenderer.send("drawium:set-title", title),
   setThemeBg: (theme: "light" | "dark") => ipcRenderer.send("drawium:set-theme", theme),
   minimize: () => ipcRenderer.send("drawium:win-minimize"),

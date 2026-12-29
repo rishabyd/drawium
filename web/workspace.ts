@@ -86,9 +86,6 @@ export class Workspace {
   private quitAfterBusy = false;
   private quitting = false;
   private recent: string[] = [];
-  private library: string | null = null;
-  private libraryVersion = 0;
-  private libraryTimer: number | null = null;
   private toast: string | null = null;
   private toastTimer: number | null = null;
   private sessionWrites: Promise<void> = Promise.resolve();
@@ -263,7 +260,6 @@ export class Workspace {
       const data = await this.host.init();
       this.sessionLoaded = true;
       this.recent = data.recent;
-      this.library = data.library;
       this.settings = data.settings;
       this.appVersion = data.appVersion;
       errors = data.openErrors;
@@ -455,13 +451,7 @@ export class Workspace {
     }
     window.setTimeout(() => {
       if (tab === this.active && !this.blocked && !tab.busy) {
-        void tab.editor?.setLibrary(this.library, this.libraryVersion)
-          .catch((error) => this.notify(`Could not sync shape library: ${String(error)}`, 4000))
-          .finally(() => {
-            if (tab === this.active && !this.blocked && !tab.busy) {
-              tab.editor?.focus();
-            }
-          });
+        tab.editor?.focus();
       }
     }, 0);
   }
@@ -846,7 +836,6 @@ export class Workspace {
         }
       }
       if (request.quit) {
-        await this.persistLibrary().catch(() => {});
         // Keep saved file tabs on restart. Explicitly discarded untitled
         // drawings have no disk content worth reopening.
         const session = this.session();
@@ -1040,45 +1029,6 @@ export class Workspace {
     return tab;
   }
 
-  private async persistLibrary(): Promise<void> {
-    if (this.libraryTimer !== null) {
-      window.clearTimeout(this.libraryTimer);
-      this.libraryTimer = null;
-    }
-    if (this.library) {
-      const result = await this.host.saveLibrary(this.library);
-      if (!result.ok) {
-        throw new Error("Could not save the shape library");
-      }
-    }
-  }
-
-  private libraryChanged(tab: Tab, content: string, version: number): number {
-    if (version !== this.libraryVersion) {
-      if (tab === this.active) {
-        this.focusActive();
-      }
-      return version;
-    }
-    if (content !== this.library) {
-      this.library = content;
-      this.libraryVersion++;
-      if (this.libraryTimer !== null) {
-        window.clearTimeout(this.libraryTimer);
-      }
-      this.libraryTimer = window.setTimeout(() => {
-        void this.persistLibrary().catch((error) => this.notify(String(error), 4000));
-      }, 500);
-      for (const other of this.tabs) {
-        if (other !== tab && other.initialized) {
-          void other.editor?.setLibrary(content, this.libraryVersion)
-            .catch((error) => this.notify(`Could not sync shape library: ${String(error)}`, 4000));
-        }
-      }
-    }
-    return this.libraryVersion;
-  }
-
   readonly bridge: WorkspaceBridge = {
     connect: (id, source, handle) => {
       const tab = this.fromFrame(id, source);
@@ -1087,7 +1037,7 @@ export class Workspace {
       }
       tab.editor = handle;
       handle.setInteractive(tab.id === this.activeId && !this.blocked && !tab.busy);
-      return { content: tab.content, theme: this.theme, recent: this.recent, library: this.library, libraryVersion: this.libraryVersion };
+      return { content: tab.content, theme: this.theme, recent: this.recent };
     },
     change: (id, source, snapshot) => {
       const tab = this.fromFrame(id, source);
@@ -1110,10 +1060,6 @@ export class Workspace {
       if (this.fromFrame(id, source)) {
         this.importDrawing(content, title);
       }
-    },
-    libraryChanged: (id, source, content, version) => {
-      const tab = this.fromFrame(id, source);
-      return tab ? this.libraryChanged(tab, content, version) : version;
     },
     pathForFile: (id, source, file) => this.fromFrame(id, source) ? this.host.pathForFile(file) : "",
     error: (id, source, message) => {

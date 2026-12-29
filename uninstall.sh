@@ -13,7 +13,7 @@ case "${1:-}" in
 Usage: sh uninstall.sh
 
 Remove Drawium's installed application, runtime cache, launcher and desktop
-integration. Drawings, shape libraries, recovery data and settings are preserved.
+integration. Drawings, recovery data and settings are preserved.
 
 Use the same DRAWIUM_INSTALL_DIR, DRAWIUM_BIN_DIR and XDG_DATA_HOME overrides
 used during installation.
@@ -66,4 +66,4 @@ if command -v update-desktop-database >/dev/null 2>&1 && [ -d "$APPS_DIR" ]; the
   update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
 fi
 
-echo "Drawium removed. Drawings, shape libraries, recovery data and settings are preserved."
+echo "Drawium removed. Drawings, recovery data and settings are preserved."

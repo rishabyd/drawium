@@ -151,4 +151,4 @@ For older versions, run the install command once to get the new subcommand.
 drawium uninstall
 ```
 
-Uninstalling preserves drawings, settings, shape libraries, and recovery data. Older releases can use the [uninstall script](uninstall.sh).
+Uninstalling preserves drawings, settings, and recovery data. Older releases can use the [uninstall script](uninstall.sh).
