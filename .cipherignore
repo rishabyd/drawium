@@ -1,0 +1,38 @@
+# Dependencies and compiler output
+node_modules/
+dist/
+/cli/out/
+/cli/cipher
+/api/generated/prisma/
+
+# Rust build output and Cargo caches
+target/
+*.crate
+**/.cargo/registry/
+**/.cargo/git/
+/cli-rust/vendor/
+
+# Caches, coverage and logs
+.cache/
+.turbo/
+.next/
+.vite/
+.eslintcache
+*.tsbuildinfo
+coverage/
+*.lcov
+logs/
+*.log
+.tmp/
+*.swp
+*.swo
+
+# Local credentials and tooling
+.aws/
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+.codex/
+.agents/

@@ -18,7 +18,7 @@ import {
 import { open, readFile, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { defaultSettings } from "../settings";
+import { defaultSettings, isAppScale } from "../settings";
 import type { DrawiumSettings } from "../settings";
 
 export interface XdgPaths {
@@ -624,6 +624,7 @@ export function loadSettings(paths: XdgPaths): DrawiumSettings {
     const parsed = JSON.parse(readFileSync(paths.settingsFile, "utf8"));
     return {
       appearance: parsed?.appearance === "light" || parsed?.appearance === "dark" ? parsed.appearance : "system",
+      appScale: isAppScale(parsed?.appScale) ? parsed.appScale : defaultSettings.appScale,
       mcpEnabled: parsed?.mcpEnabled === true,
       restoreTabs: typeof parsed?.restoreTabs === "boolean" ? parsed.restoreTabs : defaultSettings.restoreTabs,
     };
@@ -634,10 +635,10 @@ export function loadSettings(paths: XdgPaths): DrawiumSettings {
 
 export async function saveSettings(paths: XdgPaths, settings: DrawiumSettings): Promise<void> {
   if (!settings || !["system", "light", "dark"].includes(settings.appearance) || typeof settings.restoreTabs !== "boolean" ||
-      typeof settings.mcpEnabled !== "boolean") {
+      typeof settings.mcpEnabled !== "boolean" || !isAppScale(settings.appScale)) {
     throw new Error("Invalid settings");
   }
-  const { appearance, restoreTabs, mcpEnabled } = settings;
-  const content = JSON.stringify({ appearance, restoreTabs, mcpEnabled }, null, 2);
+  const { appearance, appScale, restoreTabs, mcpEnabled } = settings;
+  const content = JSON.stringify({ appearance, appScale, restoreTabs, mcpEnabled }, null, 2);
   await withFileQueue(resolve(paths.settingsFile), () => atomicWriteAsync(paths.settingsFile, content));
 }

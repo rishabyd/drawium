@@ -42,7 +42,7 @@ describe("drawium local file storage", () => {
     try {
       const paths = xdgPaths({ HOME: dir });
       expect(loadSettings(paths).mcpEnabled).toBe(false);
-      const settings = { appearance: "dark", restoreTabs: false } as const;
+      const settings = { appearance: "dark", appScale: 100, restoreTabs: false } as const;
       await saveSettings(paths, { ...settings, mcpEnabled: true });
       expect(loadSettings(paths)).toEqual({ ...settings, mcpEnabled: true });
       await saveSettings(paths, { ...settings, mcpEnabled: false });
@@ -50,6 +50,25 @@ describe("drawium local file storage", () => {
       for (const legacy of [settings, { ...settings, mcpEnabled: "true" }]) {
         writeFileSync(paths.settingsFile, JSON.stringify(legacy));
         expect(loadSettings(paths)).toEqual({ ...settings, mcpEnabled: false });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("persists app scaling and defaults to 100% for older or invalid settings", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "drawium-scale-"));
+    try {
+      const paths = xdgPaths({ HOME: dir });
+      const settings = loadSettings(paths);
+      expect(settings.appScale).toBe(100);
+      await saveSettings(paths, { ...settings, appScale: 125 });
+      expect(loadSettings(paths).appScale).toBe(125);
+      await expect(saveSettings(paths, { ...settings, appScale: 124 })).rejects.toThrow("Invalid settings");
+      expect(loadSettings(paths).appScale).toBe(125);
+      for (const legacy of [{}, { appScale: 0 }]) {
+        writeFileSync(paths.settingsFile, JSON.stringify(legacy));
+        expect(loadSettings(paths).appScale).toBe(100);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

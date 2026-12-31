@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Workspace } from "./workspace";
 import { shortcutAction } from "./editor-bridge";
+import { appScaleOptions } from "../settings";
 import type { DrawiumSettings } from "../settings";
 
 const host = window.drawiumHost;
@@ -64,9 +65,17 @@ function SettingsDialog({ settings, appVersion, temporaryMcp }: {
             </select>
           </label>
           <label>
+            App scaling
+            <select
+              value={draft.appScale}
+              onChange={(event) => setDraft({ ...draft, appScale: Number(event.currentTarget.value) })}
+            >
+              {appScaleOptions.map((scale) => <option key={scale} value={scale}>{scale}%</option>)}
+            </select>
+          </label>
+          <label>
             On startup
             <select
-              aria-describedby="drawium-startup-help"
               value={draft.restoreTabs ? "restore" : "blank"}
               onChange={(event) => setDraft({ ...draft, restoreTabs: event.currentTarget.value === "restore" })}
             >
@@ -77,7 +86,6 @@ function SettingsDialog({ settings, appVersion, temporaryMcp }: {
           <label>
             MCP access
             <select
-              aria-describedby="drawium-mcp-help"
               value={draft.mcpEnabled ? "enabled" : temporaryMcp && !disableTemporary ? "temporary" : "disabled"}
               onChange={(event) => {
                 const mode = event.currentTarget.value;
@@ -91,8 +99,6 @@ function SettingsDialog({ settings, appVersion, temporaryMcp }: {
             </select>
           </label>
         </fieldset>
-        <p id="drawium-mcp-help">Local AI agents can read and edit drawings, including unsaved changes. Enabling access takes effect now and on each launch.</p>
-        <p id="drawium-startup-help">Drawings you open from the file manager and unsaved recovery files still open at startup.</p>
         {error && <p role="alert">{error}</p>}
         <div className="drawium-dialog-actions">
           {appVersion && <span className="drawium-settings-version">Drawium {appVersion}</span>}

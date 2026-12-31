@@ -303,6 +303,7 @@ function registerIpc(): void {
     try {
       await queueMcp(async () => {
         await saveSettings(paths, settings);
+        if (!event.sender.isDestroyed()) event.sender.setZoomFactor(settings.appScale / 100);
         if (disableTemporary) temporaryMcp = false;
         await applyMcpSettings(settings.mcpEnabled).catch(reportMcpError);
       });
@@ -521,6 +522,7 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
+      zoomFactor: loadSettings(paths).appScale / 100,
     },
   });
 
