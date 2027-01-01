@@ -18,10 +18,15 @@ const api = {
     ipcRenderer.invoke("drawium:session-save", session),
   saveSettings: (settings: DrawiumSettings, disableTemporary = false) =>
     ipcRenderer.invoke("drawium:settings-save", settings, disableTemporary),
+  checkForUpdates: () => ipcRenderer.invoke("drawium:check-for-updates"),
+  copyUpdateCommand: () => ipcRenderer.send("drawium:copy-update-command"),
+  showTabMenu: (tabId: string, path: string | null, canCloseOthers: boolean, x: number, y: number) =>
+    ipcRenderer.send("drawium:tab-menu", tabId, path, canCloseOthers, x, y),
   setTitle: (title: string) => ipcRenderer.send("drawium:set-title", title),
   setThemeBg: (theme: "light" | "dark") => ipcRenderer.send("drawium:set-theme", theme),
   minimize: () => ipcRenderer.send("drawium:win-minimize"),
   toggleMaximize: () => ipcRenderer.send("drawium:win-toggle-maximize"),
+  setPresentation: (enabled: boolean) => ipcRenderer.send("drawium:presentation-set", enabled),
   requestClose: () => ipcRenderer.send("drawium:win-close"),
   forceQuit: () => ipcRenderer.send("drawium:win-force-quit"),
   isMaximized: () => ipcRenderer.invoke("drawium:win-is-maximized") as Promise<boolean>,
@@ -52,6 +57,16 @@ const api = {
     return () => {
       ipcRenderer.removeListener("drawium:maximized", listener);
     };
+  },
+  onPresentationChanged: (callback: (enabled: boolean) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, enabled: boolean) => callback(enabled);
+    ipcRenderer.on("drawium:presentation-changed", listener);
+    return () => ipcRenderer.removeListener("drawium:presentation-changed", listener);
+  },
+  onCloseOtherTabs: (callback: (tabId: string) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, tabId: string) => callback(tabId);
+    ipcRenderer.on("drawium:close-other-tabs", listener);
+    return () => ipcRenderer.removeListener("drawium:close-other-tabs", listener);
   },
   onCloseRequested: (callback: () => void) => {
     const listener = () => callback();

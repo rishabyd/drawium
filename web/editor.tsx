@@ -23,6 +23,9 @@ let editorReady = false;
 let updateRecent: ((paths: string[]) => void) | null = null;
 let editorTheme: Theme;
 let updateTheme: ((theme: Theme) => void) | null = null;
+let editorPresentation = false;
+let previousViewMode = false;
+let updatePresentation: ((enabled: boolean) => void) | null = null;
 const replayedDrops = new WeakSet<DragEvent>();
 
 function getSnapshot() {
@@ -82,6 +85,11 @@ const handle: EditorHandle = {
   setRecent(paths) {
     updateRecent?.(Array.from(paths));
   },
+  setPresentation(enabled) {
+    if (enabled) previousViewMode = api?.getAppState().viewModeEnabled ?? false;
+    editorPresentation = enabled;
+    updatePresentation?.(enabled);
+  },
   setTheme(theme) {
     editorTheme = theme;
     updateTheme?.(theme);
@@ -94,6 +102,7 @@ if (!initial) {
 }
 root.inert = !interactive;
 editorTheme = initial.theme;
+editorPresentation = initial.presentation;
 
 function send(action: WorkspaceAction) {
   bridge!.action(tabId, window, action);
@@ -169,14 +178,17 @@ async function handleDrop(event: ReactDragEvent<HTMLElement>) {
 function Editor() {
   const [recent, setRecent] = useState(initial!.recent);
   const [theme, setTheme] = useState(editorTheme);
+  const [presentation, setPresentation] = useState(editorPresentation);
   const [scene] = useState(() => initial!.content ? parseScene(initial!.content) : null);
   const snapshotTimer = useRef<number | null>(null);
   useEffect(() => {
     updateRecent = setRecent;
     updateTheme = setTheme;
+    updatePresentation = setPresentation;
     setTheme(editorTheme);
+    setPresentation(editorPresentation);
     const onKeyDown = (event: KeyboardEvent) => {
-      const action = shortcutAction(event);
+      const action = shortcutAction(event, editorPresentation);
       if (action) {
         event.preventDefault();
         event.stopPropagation();
@@ -198,6 +210,7 @@ function Editor() {
       }
       updateRecent = null;
       updateTheme = null;
+      updatePresentation = null;
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("pointerup", onPointerUp, true);
@@ -210,11 +223,34 @@ function Editor() {
     document.documentElement.setAttribute("data-shell-theme", theme);
   }, [theme]);
 
+  useEffect(() => {
+    if (!presentation && previousViewMode) {
+      api?.updateScene({ appState: { viewModeEnabled: true }, captureUpdate: CaptureUpdateAction.NEVER });
+      previousViewMode = false;
+    }
+  }, [presentation]);
+
   return (
-    <main className="drawium-editor" onDropCapture={(event) => void handleDrop(event)}>
+    <main className={`drawium-editor${presentation ? " presenting" : ""}`}
+      onDropCapture={(event) => {
+        if (presentation) {
+          event.preventDefault();
+          event.stopPropagation();
+        } else {
+          void handleDrop(event);
+        }
+      }}
+      onContextMenuCapture={(event) => {
+        if (presentation) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
       <Excalidraw
         excalidrawAPI={(value) => { api = value; }}
         theme={theme}
+        viewModeEnabled={presentation || undefined}
         initialData={{
           elements: scene?.elements,
           appState: scene?.appState,
@@ -264,6 +300,7 @@ function Editor() {
           <MainMenu.DefaultItems.ClearCanvas />
           <MainMenu.Separator />
           <MainMenu.DefaultItems.ChangeCanvasBackground />
+          <MainMenu.Item onSelect={() => send("presentation")} shortcut="F11">Presentation mode</MainMenu.Item>
           <MainMenu.Separator />
           <MainMenu.Item onSelect={() => send("settings")} shortcut="Ctrl+,">Settings…</MainMenu.Item>
           <MainMenu.Item onSelect={() => send("close")} shortcut="Ctrl+W">Close tab</MainMenu.Item>

@@ -2,7 +2,7 @@ import type { McpRequest } from "../electron/mcp-schema";
 import type { DocumentSnapshot } from "./document-state";
 
 export type Theme = "light" | "dark";
-export type WorkspaceAction = "new" | "open" | "save" | "save-as" | "close" | "quit" | "next-tab" | "previous-tab" | "settings";
+export type WorkspaceAction = "new" | "open" | "save" | "save-as" | "close" | "quit" | "next-tab" | "previous-tab" | "settings" | "presentation";
 
 export interface EditorData {
   content: string;
@@ -16,6 +16,7 @@ export interface EditorHandle {
   focus(): void;
   isInteracting(): boolean;
   setInteractive(value: boolean): void;
+  setPresentation(enabled: boolean): void;
   setTheme(theme: Theme): void;
   setRecent(paths: string[]): void;
 }
@@ -23,6 +24,7 @@ export interface EditorHandle {
 export interface EditorInitialData {
   content: string | null;
   theme: Theme;
+  presentation: boolean;
   recent: string[];
 }
 
@@ -37,7 +39,11 @@ export interface WorkspaceBridge {
   failed(tabId: string, source: Window, message: string): void;
 }
 
-export function shortcutAction(event: KeyboardEvent): WorkspaceAction | null {
+export function shortcutAction(event: KeyboardEvent, presentation: boolean): WorkspaceAction | null {
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+      (event.key === "F11" || (presentation && event.key === "Escape"))) {
+    return "presentation";
+  }
   if (!(event.ctrlKey || event.metaKey) || event.altKey) {
     return null;
   }

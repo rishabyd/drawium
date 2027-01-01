@@ -60,6 +60,7 @@ export interface WorkspaceView {
   settingsOpen: boolean;
   settings: DrawiumSettings;
   appVersion: string;
+  presentation: boolean;
   confirming: boolean;
   confirmation: { quit: boolean; names: string[] } | null;
   toast: string | null;
@@ -78,6 +79,7 @@ export class Workspace {
   private settingsOpen = false;
   private settings = defaultSettings;
   private appVersion = "";
+  private presentation = false;
   private systemTheme: Theme = "dark";
   private openingPaths = false;
   private incomingPaths: string[] = [];
@@ -92,7 +94,7 @@ export class Workspace {
   private listeners = new Set<() => void>();
   private view: WorkspaceView = {
     tabs: [], activeId: null, theme: "dark", ready: false, modal: false,
-    settingsOpen: false, settings: defaultSettings, appVersion: "", confirming: false, confirmation: null, toast: null,
+    settingsOpen: false, settings: defaultSettings, appVersion: "", presentation: false, confirming: false, confirmation: null, toast: null,
   };
 
   constructor(private readonly host: DrawiumHost) {}
@@ -125,6 +127,13 @@ export class Workspace {
     if (this.ready && this.settings.appearance === "system") {
       this.publish();
     }
+  }
+
+  setPresentation(enabled: boolean): void {
+    if (this.presentation === enabled) return;
+    this.presentation = enabled;
+    this.publish();
+    this.focusActive();
   }
 
   private openSettings(): void {
@@ -173,6 +182,7 @@ export class Workspace {
       settingsOpen: this.settingsOpen,
       settings: this.settings,
       appVersion: this.appVersion,
+      presentation: this.presentation,
       modal: this.modal || this.confirming || this.quitting || (Boolean(this.pendingClose) && closeNames.length === 0),
       confirming: this.confirming,
       confirmation: this.pendingClose && closeNames.length ? {
@@ -192,6 +202,7 @@ export class Workspace {
       }
     }
     for (const tab of this.tabs) {
+      if (previous.presentation !== this.presentation) tab.editor?.setPresentation(this.presentation);
       tab.editor?.setInteractive(tab.id === this.activeId && !this.blocked && !tab.busy && !tab.loading);
     }
     for (const listener of this.listeners) {
@@ -262,6 +273,7 @@ export class Workspace {
       this.recent = data.recent;
       this.settings = data.settings;
       this.appVersion = data.appVersion;
+      this.presentation = data.presentation;
       errors = data.openErrors;
       // Restore tab identities before loading any editors. Clean background
       // files are read only when selected, and recovered snapshots stay intact.
@@ -747,19 +759,27 @@ export class Workspace {
   }
 
   requestClose(id: string): void {
-    if (this.blocked) {
-      return;
-    }
     const tab = this.find(id);
-    if (!tab) {
+    if (tab) this.requestCloseTabs([tab]);
+  }
+
+  requestCloseOthers(id: string): void {
+    if (!this.find(id)) return;
+    this.requestCloseTabs(this.tabs.filter((tab) => tab.id !== id));
+  }
+
+  private requestCloseTabs(tabs: Tab[]): void {
+    if (this.blocked || !tabs.length) {
       return;
     }
-    if (tab.busy) {
+    if (tabs.some((tab) => tab.busy)) {
       this.notify("Please wait for the drawing to finish saving");
       return;
     }
-    this.refreshSnapshot(tab);
-    this.beginClose({ ids: [id], quit: false });
+    for (const tab of tabs) {
+      this.refreshSnapshot(tab);
+    }
+    this.beginClose({ ids: tabs.map((tab) => tab.id), quit: false });
   }
 
   requestQuit(): void {
@@ -916,6 +936,11 @@ export class Workspace {
       case "settings": this.openSettings(); break;
       case "next-tab": this.cycle(1); break;
       case "previous-tab": this.cycle(-1); break;
+      case "presentation":
+        if (this.presentation || (this.ready && !this.blocked && !this.active?.editor?.isInteracting())) {
+          this.host.setPresentation(!this.presentation);
+        }
+        break;
     }
   }
 
@@ -1037,7 +1062,7 @@ export class Workspace {
       }
       tab.editor = handle;
       handle.setInteractive(tab.id === this.activeId && !this.blocked && !tab.busy);
-      return { content: tab.content, theme: this.theme, recent: this.recent };
+      return { content: tab.content, theme: this.theme, recent: this.recent, presentation: this.presentation };
     },
     change: (id, source, snapshot) => {
       const tab = this.fromFrame(id, source);

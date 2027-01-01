@@ -43,7 +43,7 @@ async function withWorkspace(
   const host = {
     init: async () => ({
       docs: [doc("a"), doc("b")], openErrors: [], session: { tabs: [], activeTabId: null },
-      recoveries: [], recent: [], settings: defaultSettings, appVersion: "0.0.3", ...startup,
+      recoveries: [], recent: [], settings: defaultSettings, appVersion: "0.0.3", presentation: false, ...startup,
     }),
     openPath: async () => ({ ok: true, doc: { ...doc("a"), path: "/tmp/alias.excalidraw" } }),
     rendererReady() {}, setTitle() {}, setThemeBg() {},
@@ -68,7 +68,7 @@ function connectEditor(workspace: Workspace, id: string, setTheme: EditorHandle[
   const handle: EditorHandle = {
     read: () => ({ content: currentContent, snapshot: current }), snapshot: () => current,
     addElements: () => [],
-    focus() {}, isInteracting: () => false, setInteractive() {}, setRecent() {},
+    focus() {}, isInteracting: () => false, setInteractive() {}, setPresentation() {}, setRecent() {},
     setTheme,
   };
   workspace.attachFrame(id, { contentWindow: source } as HTMLIFrameElement);
@@ -82,6 +82,25 @@ function connectEditor(workspace: Workspace, id: string, setTheme: EditorHandle[
 }
 
 describe("tab workspace", () => {
+  test("closing other tabs prompts for unsaved changes and keeps the tab the menu opened on", async () => {
+    await withWorkspace(async (workspace, _host, cleared) => {
+      const [a, b, c] = workspace.getView().tabs;
+      workspace.select(a.id);
+      connectEditor(workspace, a.id)("edited-a");
+      workspace.requestCloseOthers(b.id);
+      expect(workspace.getView().confirmation?.names).toEqual([a.title]);
+      workspace.cancelClose();
+      expect(workspace.getView().tabs.map((tab) => tab.id)).toEqual([a.id, b.id, c.id]);
+      expect(cleared).toEqual([]);
+
+      workspace.requestCloseOthers(b.id);
+      await workspace.confirmClose("discard");
+      expect(workspace.getView().tabs.map((tab) => tab.id)).toEqual([b.id]);
+      expect(workspace.getView().activeId).toBe(b.id);
+      expect(cleared).toEqual([a.id, c.id]);
+    }, { docs: [doc("a"), doc("b"), doc("c")] });
+  });
+
   test("a completed save updates its original tab even after switching tabs", async () => {
     await withWorkspace(async (workspace, host, cleared) => {
       const [a, b] = workspace.getView().tabs;

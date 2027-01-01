@@ -1,8 +1,8 @@
-import { BrowserWindow, Menu, app, dialog, ipcMain, protocol } from "electron";
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, protocol, shell } from "electron";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { version } from "../package.json";
 import {
   ConflictError,
@@ -284,7 +284,63 @@ function registerIpc(): void {
       recent: loadRecentFiles(paths),
       settings: loadSettings(paths),
       appVersion: app.isPackaged ? app.getVersion() : version,
+      presentation: mainWindow?.isFullScreen() ?? false,
     };
+  });
+
+  ipcMain.handle("drawium:check-for-updates", async (event): Promise<DrawiumUpdateResult> => {
+    if (!event.senderFrame || event.senderFrame !== mainWindow?.webContents.mainFrame) {
+      return { ok: false, error: "Invalid update check sender" };
+    }
+    try {
+      const repo = releaseRepo();
+      if (!/^[\w-]+\/[\w.-]+$/.test(repo) || repo.endsWith("/.") || repo.endsWith("/..")) {
+        throw new Error("Invalid release repository");
+      }
+      const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        headers: { Accept: "application/vnd.github+json" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
+
+      const release = await response.json() as { tag_name?: unknown };
+      const latestVersion = typeof release?.tag_name === "string" ? release.tag_name.replace(/^v/, "") : "";
+      const installedVersion = app.isPackaged ? app.getVersion() : version;
+      if (!/^\d+\.\d+\.\d+$/.test(latestVersion)) throw new Error("GitHub returned an invalid release version");
+      const latest = latestVersion.split(".").map(Number);
+      const installed = installedVersion.split(".").map(Number);
+      const differingPart = latest.findIndex((part, index) => part !== installed[index]);
+      return { ok: true, latestVersion, updateAvailable: differingPart >= 0 && latest[differingPart] > installed[differingPart] };
+    } catch (error) {
+      return { ok: false, error: formatError(error).error };
+    }
+  });
+
+  ipcMain.on("drawium:copy-update-command", (event) => {
+    if (event.senderFrame && event.senderFrame === mainWindow?.webContents.mainFrame) {
+      clipboard.writeText("drawium update");
+    }
+  });
+
+  ipcMain.on("drawium:tab-menu", (event, tabId: string, path: string | null, canCloseOthers: boolean, x: number, y: number) => {
+    const window = mainWindow;
+    if (!window || !event.senderFrame || event.senderFrame !== window.webContents.mainFrame ||
+        !validTabId(tabId) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const file = typeof path === "string" && isAbsolute(path) && isExcalidrawPath(path) ? path : null;
+    const menu = Menu.buildFromTemplate([
+      { label: "Show in File Manager", enabled: Boolean(file), click: () => { if (file) shell.showItemInFolder(file); } },
+      { label: "Copy File Path", enabled: Boolean(file), click: () => { if (file) clipboard.writeText(file); } },
+      { type: "separator" },
+      {
+        label: "Close Other Tabs",
+        enabled: canCloseOthers === true,
+        click: () => {
+          if (!window.isDestroyed()) window.webContents.send("drawium:close-other-tabs", tabId);
+        },
+      },
+    ]);
+    const zoom = window.webContents.getZoomFactor();
+    menu.popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom) });
   });
 
   ipcMain.handle("drawium:session-save", async (_event, session: WorkspaceSession) => {
@@ -495,6 +551,12 @@ function registerIpc(): void {
     mainWindow?.close();
   });
 
+  ipcMain.on("drawium:presentation-set", (event, enabled: boolean) => {
+    if (mainWindow && event.senderFrame && event.senderFrame === mainWindow.webContents.mainFrame && typeof enabled === "boolean") {
+      mainWindow.setFullScreen(enabled);
+    }
+  });
+
   ipcMain.on("drawium:win-force-quit", () => {
     allowClose = true;
     mainWindow?.close();
@@ -560,6 +622,9 @@ function createWindow(): void {
     mainWindow?.webContents.send("drawium:maximized", false);
   });
 
+  mainWindow.on("enter-full-screen", () => mainWindow?.webContents.send("drawium:presentation-changed", true));
+  mainWindow.on("leave-full-screen", () => mainWindow?.webContents.send("drawium:presentation-changed", false));
+
   mainWindow.on("close", (event) => {
     if (!allowClose && rendererReady && mainWindow && !mainWindow.webContents.isCrashed()) {
       event.preventDefault();
@@ -589,6 +654,10 @@ function createWindow(): void {
   void mainWindow.loadURL("drawium://app/");
 }
 
+function releaseRepo(): string {
+  return (process.env.DRAWIUM_REPO ?? process.env.DRAWIUM_INSTALLED_REPO) || "rishabyd/drawium";
+}
+
 function runPackagedCommand(command: "update" | "uninstall" | "file-icon"): number {
   if (!app.isPackaged) {
     console.error(`[drawium] ${command} is available in the packaged app.`);
@@ -602,7 +671,7 @@ function runPackagedCommand(command: "update" | "uninstall" | "file-icon"): numb
     env: {
       ...process.env,
       XDG_DATA_HOME: process.env.DRAWIUM_INSTALLED_DATA_HOME ?? process.env.XDG_DATA_HOME,
-      DRAWIUM_REPO: process.env.DRAWIUM_REPO ?? process.env.DRAWIUM_INSTALLED_REPO,
+      DRAWIUM_REPO: releaseRepo(),
       DRAWIUM_INSTALL_DIR: installDir,
       DRAWIUM_CURRENT_VERSION: app.getVersion(),
     },

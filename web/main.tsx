@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { Workspace } from "./workspace";
+import type { TabView } from "./workspace";
 import { shortcutAction } from "./editor-bridge";
 import { appScaleOptions } from "../settings";
 import type { DrawiumSettings } from "../settings";
@@ -19,6 +21,9 @@ function SettingsDialog({ settings, appVersion, temporaryMcp }: {
   const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [update, setUpdate] = useState<DrawiumUpdateResult | null>(null);
+  const [copiedUpdateCommand, setCopiedUpdateCommand] = useState(false);
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -32,6 +37,19 @@ function SettingsDialog({ settings, appVersion, temporaryMcp }: {
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
       setSaving(false);
+    }
+  }
+
+  async function checkForUpdates() {
+    setCheckingUpdates(true);
+    setUpdate(null);
+    setCopiedUpdateCommand(false);
+    try {
+      setUpdate(await host.checkForUpdates());
+    } catch (error) {
+      setUpdate({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setCheckingUpdates(false);
     }
   }
 
@@ -99,9 +117,26 @@ function SettingsDialog({ settings, appVersion, temporaryMcp }: {
             </select>
           </label>
         </fieldset>
+        <section className="drawium-settings-updates" aria-label="Updates">
+          <div className="drawium-update-controls">
+            <span>Installed version {appVersion}</span>
+            <button type="button" disabled={saving || checkingUpdates} onClick={() => void checkForUpdates()}>
+              {checkingUpdates ? "Checking…" : "Check for Updates"}
+            </button>
+          </div>
+          {update && <p role="status">{update.ok
+            ? `Latest version ${update.latestVersion}. ${update.updateAvailable ? "An update is available." : "No update available."}`
+            : `Could not check for updates. ${update.error}`}</p>}
+          {update?.ok && update.updateAvailable && <div className="drawium-update-controls">
+            <span>Quit Drawium, then run <code>drawium update</code>.</span>
+            <button type="button" disabled={saving} onClick={() => {
+              host.copyUpdateCommand();
+              setCopiedUpdateCommand(true);
+            }}>{copiedUpdateCommand ? "Copied" : "Copy Command"}</button>
+          </div>}
+        </section>
         {error && <p role="alert">{error}</p>}
         <div className="drawium-dialog-actions">
-          {appVersion && <span className="drawium-settings-version">Drawium {appVersion}</span>}
           <button type="button" disabled={saving} onClick={() => workspace.closeSettings()}>Cancel</button>
           <button type="submit" className="primary" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
         </div>
@@ -118,6 +153,7 @@ function App() {
   const tabStrip = useRef<HTMLDivElement | null>(null);
   const active = view.tabs.find((tab) => tab.id === view.activeId);
   const blocked = view.modal || Boolean(view.confirmation);
+  const hasTabs = view.tabs.length >= 2;
 
   useEffect(() => {
     const systemAppearance = window.matchMedia("(prefers-color-scheme: dark)");
@@ -126,6 +162,8 @@ function App() {
     systemAppearance.addEventListener("change", syncSystemTheme);
     void host.isMaximized().then(setMaximized);
     const unsubMax = host.onMaximizedChanged(setMaximized);
+    const unsubPresentation = host.onPresentationChanged((enabled) => workspace.setPresentation(enabled));
+    const unsubCloseOtherTabs = host.onCloseOtherTabs((tabId) => workspace.requestCloseOthers(tabId));
     const unsubMcpStatus = host.onMcpStatus((temporary, error) => {
       setTemporaryMcp(temporary);
       if (error) workspace.notify(error, 8000);
@@ -134,7 +172,8 @@ function App() {
     const unsubOpen = host.onOpenRequested((path) => workspace.queueOpenPath(path));
     const unsubClose = host.onCloseRequested(() => workspace.requestQuit());
     const onKeyDown = (event: KeyboardEvent) => {
-      const action = shortcutAction(event);
+      const current = workspace.getView();
+      const action = shortcutAction(event, current.presentation && !current.modal && !current.confirmation);
       if (action) {
         event.preventDefault();
         event.stopPropagation();
@@ -147,6 +186,8 @@ function App() {
     void workspace.init();
     return () => {
       unsubMax();
+      unsubPresentation();
+      unsubCloseOtherTabs();
       unsubMcp();
       unsubMcpStatus();
       unsubOpen();
@@ -165,10 +206,21 @@ function App() {
     tabStrip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [view.activeId]);
 
+  function showTabMenu(event: ReactMouseEvent<HTMLElement>, tab: TabView) {
+    event.preventDefault();
+    if (blocked) return;
+    const anchor = event.currentTarget.getBoundingClientRect();
+    const usePointer = event.clientX !== 0 || event.clientY !== 0;
+    const x = usePointer ? event.clientX : anchor.left;
+    const y = usePointer ? event.clientY : anchor.bottom;
+    host.showTabMenu(tab.id, tab.path, hasTabs, x, y);
+  }
+
   return (
     <div className="drawium-root" data-shell-theme={view.theme}>
       <header
         className="drawium-titlebar"
+        hidden={view.presentation}
         onDoubleClick={(event) => {
           if (!(event.target as HTMLElement).closest(".drawium-tb-controls")) {
             host.toggleMaximize();
@@ -181,9 +233,13 @@ function App() {
         </div>
 
         <div className="drawium-tb-center">
-          <span className="drawium-doc-name">
-            {active?.title ?? "Drawium"}
-          </span>
+          {!hasTabs && active?.path ? (
+            <button className="drawium-doc-name drawium-doc-menu" type="button" aria-haspopup="menu"
+              title={`File actions for ${active.title}`} disabled={blocked}
+              onClick={(event) => showTabMenu(event, active)} onContextMenu={(event) => showTabMenu(event, active)}>
+              {active.title}
+            </button>
+          ) : <span className="drawium-doc-name">{active?.title ?? "Drawium"}</span>}
           <span
             className={`drawium-dirty-dot${active?.dirty ? " visible" : ""}`}
             title="Unsaved changes"
@@ -231,11 +287,12 @@ function App() {
         </div>
       </header>
 
-      <div className="drawium-tabs-bar" hidden={view.tabs.length < 2}>
+      <div className="drawium-tabs-bar" hidden={view.presentation || !hasTabs}>
         <div className="drawium-tabs" role="tablist" aria-label="Open drawings" ref={tabStrip}>
           {view.tabs.map((tab) => (
             <div key={tab.id}
               className={`drawium-tab${tab.id === view.activeId ? " active" : ""}`}
+              onContextMenu={(event) => showTabMenu(event, tab)}
               onDragOver={(event) => {
                 if (draggedTab.current) {
                   event.preventDefault();
@@ -256,6 +313,7 @@ function App() {
                 type="button"
                 role="tab"
                 aria-selected={tab.id === view.activeId}
+                aria-haspopup="menu"
                 aria-controls={`panel-${tab.id}`}
                 tabIndex={tab.id === view.activeId ? 0 : -1}
                 title={`${tab.path ?? tab.title}${tab.dirty ? " (unsaved changes)" : ""}`}

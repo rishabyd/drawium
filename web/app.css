@@ -97,6 +97,16 @@ body,
   white-space: nowrap;
 }
 
+.drawium-doc-menu {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
 .drawium-dirty-dot {
   width: 7px;
   height: 7px;
@@ -185,6 +195,10 @@ body,
   height: 100%;
 }
 
+.drawium-editor.presenting :is(.layer-ui__wrapper, .App-top-bar, .App-bottom-bar, .sidebar) {
+  display: none;
+}
+
 .drawium-tabs-bar {
   display: flex;
   align-items: center;
@@ -197,7 +211,7 @@ body,
   -webkit-app-region: no-drag;
 }
 
-.drawium-tabs-bar[hidden] {
+.drawium-titlebar[hidden], .drawium-tabs-bar[hidden] {
   display: none;
 }
 
@@ -424,10 +438,21 @@ body,
   line-height: 1.45;
 }
 
-.drawium-settings-version {
-  align-self: center;
-  margin-inline-end: auto;
-  color: var(--tb-muted);
+.drawium-settings-updates {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tb-border);
+}
+
+.drawium-update-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.drawium-update-controls code {
   user-select: text;
 }
 
@@ -447,7 +472,7 @@ body,
   margin-top: 20px;
 }
 
-.drawium-dialog-actions button, .drawium-tab-error button {
+.drawium-dialog-actions button, .drawium-update-controls button, .drawium-tab-error button {
   padding: 7px 11px;
   border: 1px solid var(--tb-border);
   border-radius: 7px;
@@ -473,7 +498,7 @@ body,
   color: #ff8176;
 }
 
-.drawium-dialog-actions button:disabled {
+.drawium-dialog-actions button:disabled, .drawium-update-controls button:disabled {
   opacity: 0.5;
   cursor: default;
 }

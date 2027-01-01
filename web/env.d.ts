@@ -46,7 +46,10 @@ interface DrawiumInitResult {
   recent: string[];
   settings: import("../settings").DrawiumSettings;
   appVersion: string;
+  presentation: boolean;
 }
+
+type DrawiumUpdateResult = { ok: true; latestVersion: string; updateAvailable: boolean } | { ok: false; error: string };
 
 interface DrawiumSaveResult {
   ok: boolean;
@@ -85,10 +88,14 @@ interface DrawiumHost {
   clearRecovery(tabId: string): Promise<{ ok: boolean }>;
   saveSession(session: DrawiumSession): Promise<{ ok: boolean; error?: string }>;
   saveSettings(settings: import("../settings").DrawiumSettings, disableTemporary?: boolean): Promise<{ ok: boolean; error?: string }>;
+  checkForUpdates(): Promise<DrawiumUpdateResult>;
+  copyUpdateCommand(): void;
+  showTabMenu(tabId: string, path: string | null, canCloseOthers: boolean, x: number, y: number): void;
   setTitle(title: string): void;
   setThemeBg(theme: "light" | "dark"): void;
   minimize(): void;
   toggleMaximize(): void;
+  setPresentation(enabled: boolean): void;
   requestClose(): void;
   forceQuit(): void;
   isMaximized(): Promise<boolean>;
@@ -99,6 +106,8 @@ interface DrawiumHost {
     Promise<import("../electron/mcp-schema").McpReply>): () => void;
   onOpenRequested(callback: (path: string) => void): () => void;
   onMaximizedChanged(callback: (maximized: boolean) => void): () => void;
+  onPresentationChanged(callback: (enabled: boolean) => void): () => void;
+  onCloseOtherTabs(callback: (tabId: string) => void): () => void;
   onCloseRequested(callback: () => void): () => void;
 }
 
