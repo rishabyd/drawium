@@ -89,7 +89,7 @@ interface DrawiumHost {
   saveSession(session: DrawiumSession): Promise<{ ok: boolean; error?: string }>;
   saveSettings(settings: import("../settings").DrawiumSettings, disableTemporary?: boolean): Promise<{ ok: boolean; error?: string }>;
   checkForUpdates(): Promise<DrawiumUpdateResult>;
-  copyUpdateCommand(): void;
+  installUpdate(): Promise<{ ok: true } | { ok: false; error: string }>;
   showTabMenu(tabId: string, path: string | null, canCloseOthers: boolean, x: number, y: number): void;
   setTitle(title: string): void;
   setThemeBg(theme: "light" | "dark"): void;

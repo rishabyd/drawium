@@ -23,7 +23,6 @@ function SettingsDialog({ settings, appVersion, temporaryMcp }: {
   const [error, setError] = useState<string | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [update, setUpdate] = useState<DrawiumUpdateResult | null>(null);
-  const [copiedUpdateCommand, setCopiedUpdateCommand] = useState(false);
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -43,9 +42,14 @@ function SettingsDialog({ settings, appVersion, temporaryMcp }: {
   async function checkForUpdates() {
     setCheckingUpdates(true);
     setUpdate(null);
-    setCopiedUpdateCommand(false);
     try {
-      setUpdate(await host.checkForUpdates());
+      const result = await host.checkForUpdates();
+      if (!dialog.current?.isConnected) return;
+      if (result.ok && result.updateAvailable) {
+        workspace.requestUpdate();
+      } else {
+        setUpdate(result);
+      }
     } catch (error) {
       setUpdate({ ok: false, error: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -65,7 +69,7 @@ function SettingsDialog({ settings, appVersion, temporaryMcp }: {
     >
       <form onSubmit={(event) => {
         event.preventDefault();
-        if (!saving) void save();
+        if (!saving && !checkingUpdates) void save();
       }}>
         <h2 id="drawium-settings-title">Settings</h2>
         <fieldset disabled={saving}>
@@ -125,20 +129,13 @@ function SettingsDialog({ settings, appVersion, temporaryMcp }: {
             </button>
           </div>
           {update && <p role="status">{update.ok
-            ? `Latest version ${update.latestVersion}. ${update.updateAvailable ? "An update is available." : "No update available."}`
+            ? `Latest version ${update.latestVersion}. No update available.`
             : `Could not check for updates. ${update.error}`}</p>}
-          {update?.ok && update.updateAvailable && <div className="drawium-update-controls">
-            <span>Quit Drawium, then run <code>drawium update</code>.</span>
-            <button type="button" disabled={saving} onClick={() => {
-              host.copyUpdateCommand();
-              setCopiedUpdateCommand(true);
-            }}>{copiedUpdateCommand ? "Copied" : "Copy Command"}</button>
-          </div>}
         </section>
         {error && <p role="alert">{error}</p>}
         <div className="drawium-dialog-actions">
           <button type="button" disabled={saving} onClick={() => workspace.closeSettings()}>Cancel</button>
-          <button type="submit" className="primary" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
+          <button type="submit" className="primary" disabled={saving || checkingUpdates}>{saving ? "Saving…" : "Save"}</button>
         </div>
       </form>
     </dialog>
@@ -389,7 +386,9 @@ function App() {
       {view.confirmation && (
         <div className="drawium-modal-backdrop">
           <section className="drawium-dialog drawium-close-dialog" role="alertdialog" aria-modal="true" aria-labelledby="drawium-close-title">
-            <h2 id="drawium-close-title">{view.confirmation.quit ? "Save changes before quitting?" : "Save changes before closing?"}</h2>
+            <h2 id="drawium-close-title">{view.confirmation.update
+              ? "Save changes before updating?"
+              : view.confirmation.quit ? "Save changes before quitting?" : "Save changes before closing?"}</h2>
             {view.confirmation.names.length > 0 && <ul>{view.confirmation.names.map((name, index) => <li key={`${index}-${name}`}>{name}</li>)}</ul>}
             <div className="drawium-dialog-actions">
               <button disabled={view.confirming} onClick={() => workspace.cancelClose()}>Cancel</button>
@@ -398,6 +397,14 @@ function App() {
                 {view.confirmation.names.length > 1 ? "Save all" : "Save"}
               </button>
             </div>
+          </section>
+        </div>
+      )}
+      {view.installingUpdate && (
+        <div className="drawium-modal-backdrop">
+          <section className="drawium-dialog" role="status">
+            <h2>Updating Drawium…</h2>
+            <p>Drawium will restart after the update is installed.</p>
           </section>
         </div>
       )}

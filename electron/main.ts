@@ -1,8 +1,9 @@
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, protocol, shell } from "electron";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from "node:path";
+import { promisify } from "node:util";
 import { version } from "../package.json";
 import {
   ConflictError,
@@ -99,6 +100,8 @@ const initialCliPaths = extractCliFiles(process.argv);
 let mainWindow: BrowserWindow | null = null;
 let allowClose = false;
 let rendererReady = false;
+let checkedUpdate: string | null = null;
+let installingUpdate = false;
 const pendingOpenPaths: string[] = [];
 
 let mcpServer: import("node:http").Server | null = null;
@@ -292,6 +295,7 @@ function registerIpc(): void {
     if (!event.senderFrame || event.senderFrame !== mainWindow?.webContents.mainFrame) {
       return { ok: false, error: "Invalid update check sender" };
     }
+    checkedUpdate = null;
     try {
       const repo = releaseRepo();
       if (!/^[\w-]+\/[\w.-]+$/.test(repo) || repo.endsWith("/.") || repo.endsWith("/..")) {
@@ -310,15 +314,49 @@ function registerIpc(): void {
       const latest = latestVersion.split(".").map(Number);
       const installed = installedVersion.split(".").map(Number);
       const differingPart = latest.findIndex((part, index) => part !== installed[index]);
-      return { ok: true, latestVersion, updateAvailable: differingPart >= 0 && latest[differingPart] > installed[differingPart] };
+      const updateAvailable = differingPart >= 0 && latest[differingPart] > installed[differingPart];
+      if (updateAvailable) {
+        if (!app.isPackaged || !existsSync(join(dirname(process.execPath), "update.sh"))) {
+          return { ok: false, error: `Drawium ${latestVersion} is available. Automatic updates require an installed release.` };
+        }
+        checkedUpdate = latestVersion;
+      }
+      return { ok: true, latestVersion, updateAvailable };
     } catch (error) {
       return { ok: false, error: formatError(error).error };
     }
   });
 
-  ipcMain.on("drawium:copy-update-command", (event) => {
-    if (event.senderFrame && event.senderFrame === mainWindow?.webContents.mainFrame) {
-      clipboard.writeText("drawium update");
+  ipcMain.handle("drawium:install-update", async (event): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!event.senderFrame || event.senderFrame !== mainWindow?.webContents.mainFrame ||
+        !app.isPackaged || !checkedUpdate || installingUpdate) {
+      return { ok: false, error: "Check for updates before installing an update." };
+    }
+    const installDir = dirname(process.execPath);
+    const target = checkedUpdate;
+    checkedUpdate = null;
+    installingUpdate = true;
+    try {
+      // Keep the single-instance lock while the installer replaces the app.
+      await promisify(execFile)("sh", [join(installDir, "update.sh"), "--version", target], {
+        env: packagedCommandEnv(installDir),
+      });
+      app.relaunch({
+        execPath: process.execPath,
+        args: [...(temporaryMcp ? ["--enable-mcp"] : []), ...pendingOpenPaths],
+      });
+      allowClose = true;
+      setImmediate(() => app.quit());
+      return { ok: true };
+    } catch (error) {
+      const details = (error as { stderr?: string }).stderr;
+      const message = details?.split(/\r?\n/).findLast((line) => line.startsWith("Error:"));
+      return { ok: false, error: message ?? "The installer failed. Check your connection and try again." };
+    } finally {
+      installingUpdate = false;
+      if (!allowClose && rendererReady) {
+        for (const path of pendingOpenPaths.splice(0)) mainWindow?.webContents.send("drawium:open-requested", path);
+      }
     }
   });
 
@@ -626,6 +664,10 @@ function createWindow(): void {
   mainWindow.on("leave-full-screen", () => mainWindow?.webContents.send("drawium:presentation-changed", false));
 
   mainWindow.on("close", (event) => {
+    if (installingUpdate) {
+      event.preventDefault();
+      return;
+    }
     if (!allowClose && rendererReady && mainWindow && !mainWindow.webContents.isCrashed()) {
       event.preventDefault();
       mainWindow.webContents.send("drawium:close-requested");
@@ -658,6 +700,16 @@ function releaseRepo(): string {
   return (process.env.DRAWIUM_REPO ?? process.env.DRAWIUM_INSTALLED_REPO) || "rishabyd/drawium";
 }
 
+function packagedCommandEnv(installDir: string): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    XDG_DATA_HOME: process.env.DRAWIUM_INSTALLED_DATA_HOME ?? process.env.XDG_DATA_HOME,
+    DRAWIUM_REPO: releaseRepo(),
+    DRAWIUM_INSTALL_DIR: installDir,
+    DRAWIUM_CURRENT_VERSION: app.getVersion(),
+  };
+}
+
 function runPackagedCommand(command: "update" | "uninstall" | "file-icon"): number {
   if (!app.isPackaged) {
     console.error(`[drawium] ${command} is available in the packaged app.`);
@@ -668,13 +720,7 @@ function runPackagedCommand(command: "update" | "uninstall" | "file-icon"): numb
   const args = command === "update" ? [script, "update"] : [script];
   const result = spawnSync("sh", args, {
     stdio: "inherit",
-    env: {
-      ...process.env,
-      XDG_DATA_HOME: process.env.DRAWIUM_INSTALLED_DATA_HOME ?? process.env.XDG_DATA_HOME,
-      DRAWIUM_REPO: releaseRepo(),
-      DRAWIUM_INSTALL_DIR: installDir,
-      DRAWIUM_CURRENT_VERSION: app.getVersion(),
-    },
+    env: packagedCommandEnv(installDir),
   });
   if (result.error) {
     console.error(`[drawium] ${result.error.message}`);
@@ -751,7 +797,7 @@ Options
       ? data.paths.filter((path) => typeof path === "string" && isExcalidrawPath(path))
       : extractCliFiles(argv, cwd);
     for (const path of files) {
-      if (rendererReady && mainWindow) {
+      if (rendererReady && mainWindow && !installingUpdate && !allowClose) {
         mainWindow.webContents.send("drawium:open-requested", path);
       } else {
         pendingOpenPaths.push(path);

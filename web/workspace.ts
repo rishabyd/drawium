@@ -49,6 +49,7 @@ export interface TabView {
 interface CloseRequest {
   ids: string[];
   quit: boolean;
+  update?: boolean;
 }
 
 export interface WorkspaceView {
@@ -61,8 +62,9 @@ export interface WorkspaceView {
   settings: DrawiumSettings;
   appVersion: string;
   presentation: boolean;
+  installingUpdate: boolean;
   confirming: boolean;
-  confirmation: { quit: boolean; names: string[] } | null;
+  confirmation: { quit: boolean; update?: boolean; names: string[] } | null;
   toast: string | null;
 }
 
@@ -85,8 +87,9 @@ export class Workspace {
   private incomingPaths: string[] = [];
   private pendingClose: CloseRequest | null = null;
   private confirming = false;
-  private quitAfterBusy = false;
+  private quitAfterBusy: "quit" | "update" | null = null;
   private quitting = false;
+  private installingUpdate = false;
   private recent: string[] = [];
   private toast: string | null = null;
   private toastTimer: number | null = null;
@@ -94,7 +97,8 @@ export class Workspace {
   private listeners = new Set<() => void>();
   private view: WorkspaceView = {
     tabs: [], activeId: null, theme: "dark", ready: false, modal: false,
-    settingsOpen: false, settings: defaultSettings, appVersion: "", presentation: false, confirming: false, confirmation: null, toast: null,
+    settingsOpen: false, settings: defaultSettings, appVersion: "", presentation: false, installingUpdate: false,
+    confirming: false, confirmation: null, toast: null,
   };
 
   constructor(private readonly host: DrawiumHost) {}
@@ -183,10 +187,12 @@ export class Workspace {
       settings: this.settings,
       appVersion: this.appVersion,
       presentation: this.presentation,
+      installingUpdate: this.installingUpdate,
       modal: this.modal || this.confirming || this.quitting || (Boolean(this.pendingClose) && closeNames.length === 0),
       confirming: this.confirming,
       confirmation: this.pendingClose && closeNames.length ? {
         quit: this.pendingClose.quit,
+        update: this.pendingClose.update,
         names: closeNames,
       } : null,
       toast: this.toast,
@@ -747,8 +753,9 @@ export class Workspace {
 
   private afterOperation(): void {
     if (this.quitAfterBusy && !this.openingPaths && !this.modal && !this.confirming && !this.tabs.some((tab) => tab.busy)) {
-      this.quitAfterBusy = false;
-      this.requestQuit();
+      const update = this.quitAfterBusy === "update";
+      this.quitAfterBusy = null;
+      this.requestQuit(update);
     } else {
       this.drainIncoming();
     }
@@ -778,7 +785,13 @@ export class Workspace {
     this.beginClose({ ids: tabs.map((tab) => tab.id), quit: false });
   }
 
-  requestQuit(): void {
+  requestUpdate(): void {
+    if (!this.settingsOpen) return;
+    this.quitAfterBusy = "update";
+    this.closeSettings();
+  }
+
+  requestQuit(update = false): void {
     if (this.quitting || this.pendingClose) {
       return;
     }
@@ -787,13 +800,13 @@ export class Workspace {
       return;
     }
     if (this.modal || this.openingPaths || this.tabs.some((tab) => tab.busy)) {
-      this.quitAfterBusy = true;
+      this.quitAfterBusy ??= update ? "update" : "quit";
       return;
     }
     for (const tab of this.tabs) {
       this.refreshSnapshot(tab);
     }
-    this.beginClose({ ids: this.tabs.map((tab) => tab.id), quit: true });
+    this.beginClose({ ids: this.tabs.map((tab) => tab.id), quit: true, update });
   }
 
   private beginClose(request: CloseRequest): void {
@@ -818,6 +831,7 @@ export class Workspace {
   cancelClose(): void {
     if (!this.confirming) {
       this.pendingClose = null;
+      this.quitAfterBusy = null;
       this.publish();
       this.focusActive();
       this.afterOperation();
@@ -862,9 +876,18 @@ export class Workspace {
         if (!session.tabs.some((entry) => entry.id === session.activeTabId)) {
           session.activeTabId = session.tabs[0]?.id ?? null;
         }
-        await this.persistSession(session).catch(() => {});
+        const writeSession = this.persistSession(session);
+        await (request.update ? writeSession : writeSession.catch(() => {}));
         this.quitting = true;
-        this.host.forceQuit();
+        if (request.update) {
+          this.pendingClose = null;
+          this.installingUpdate = true;
+          this.publish();
+          const result = await this.host.installUpdate();
+          if (!result.ok) throw new Error(result.error);
+        } else {
+          this.host.forceQuit();
+        }
       } else {
         const index = this.tabs.findIndex((tab) => tab.id === request.ids[0]);
         this.tabs = this.tabs.filter((tab) => !request.ids.includes(tab.id));
@@ -877,7 +900,14 @@ export class Workspace {
         this.pendingClose = null;
       }
     } catch (error) {
-      this.notify(String(error), 4000);
+      if (request.update) {
+        this.pendingClose = null;
+        this.installingUpdate = false;
+        this.quitting = false;
+        this.notify(`Update failed. ${error instanceof Error ? error.message : String(error)}`, 8000);
+      } else {
+        this.notify(String(error), 4000);
+      }
     } finally {
       this.confirming = false;
       this.publish();

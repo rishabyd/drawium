@@ -452,10 +452,6 @@ body,
   gap: 8px;
 }
 
-.drawium-update-controls code {
-  user-select: text;
-}
-
 .drawium-close-dialog ul {
   max-height: 160px;
   padding-left: 20px;

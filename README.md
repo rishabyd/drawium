@@ -137,7 +137,9 @@ The server uses a private local socket while access is enabled and Drawium is ru
 
 ## Update
 
-Quit Drawium, then run:
+Open **Settings** (`Ctrl+,`) and select **Check for Updates**. If a new version is available, Drawium prompts you about unsaved drawings, installs the update, and restarts.
+
+For older releases, quit Drawium and run:
 
 ```sh
 drawium update

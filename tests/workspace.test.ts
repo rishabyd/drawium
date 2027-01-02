@@ -82,6 +82,38 @@ function connectEditor(workspace: Workspace, id: string, setTheme: EditorHandle[
 }
 
 describe("tab workspace", () => {
+  test("an update waits for the save decision and leaves the workspace usable on failure", async () => {
+    await withWorkspace(async (workspace, host) => {
+      const [tab] = workspace.getView().tabs;
+      workspace.select(tab.id);
+      connectEditor(workspace, tab.id)("unsaved");
+      const steps: string[] = [];
+      host.installUpdate = async () => {
+        steps.push("install");
+        expect(workspace.getView().installingUpdate).toBe(true);
+        return { ok: false, error: "Download failed" };
+      };
+      host.save = async () => {
+        steps.push("save");
+        return { ok: true, meta: doc("a") };
+      };
+      workspace.action("settings");
+      workspace.requestUpdate();
+      expect(workspace.getView().confirmation?.update).toBe(true);
+      expect(steps).toEqual([]);
+      workspace.cancelClose();
+      expect(workspace.getView().tabs[0].dirty).toBe(true);
+
+      workspace.action("settings");
+      workspace.requestUpdate();
+      await workspace.confirmClose("save");
+      expect(steps).toEqual(["save", "install"]);
+      expect(workspace.getView().installingUpdate).toBe(false);
+      expect(workspace.getView().modal).toBe(false);
+      expect(workspace.getView().toast).toBe("Update failed. Download failed");
+    });
+  });
+
   test("closing other tabs prompts for unsaved changes and keeps the tab the menu opened on", async () => {
     await withWorkspace(async (workspace, _host, cleared) => {
       const [a, b, c] = workspace.getView().tabs;

@@ -19,7 +19,7 @@ const api = {
   saveSettings: (settings: DrawiumSettings, disableTemporary = false) =>
     ipcRenderer.invoke("drawium:settings-save", settings, disableTemporary),
   checkForUpdates: () => ipcRenderer.invoke("drawium:check-for-updates"),
-  copyUpdateCommand: () => ipcRenderer.send("drawium:copy-update-command"),
+  installUpdate: () => ipcRenderer.invoke("drawium:install-update"),
   showTabMenu: (tabId: string, path: string | null, canCloseOthers: boolean, x: number, y: number) =>
     ipcRenderer.send("drawium:tab-menu", tabId, path, canCloseOthers, x, y),
   setTitle: (title: string) => ipcRenderer.send("drawium:set-title", title),
