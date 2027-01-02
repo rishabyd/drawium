@@ -3,8 +3,9 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useEffect, useRef, useState } from "react";
 import type { DragEvent as ReactDragEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { setCanvasVisible } from "./canvas-frames";
 import { appendDiagram } from "./mcp-drawing";
-import { captureDocument } from "./document-state";
+import { captureDocument, sameDocument } from "./document-state";
 import { shortcutAction } from "./editor-bridge";
 import type { EditorHandle, Theme, WorkspaceAction } from "./editor-bridge";
 
@@ -36,17 +37,16 @@ function getSnapshot() {
 }
 
 const handle: EditorHandle = {
-  read() {
+  read(skipIfUnchanged) {
     if (!api || !editorReady) {
       return null;
     }
     const elements = api.getSceneElementsIncludingDeleted();
     const appState = api.getAppState();
     const files = api.getFiles();
-    return {
-      content: serializeAsJSON(elements, appState, files, "local"),
-      snapshot: captureDocument(elements, appState, files),
-    };
+    const snapshot = captureDocument(elements, appState, files);
+    if (skipIfUnchanged && sameDocument(snapshot, skipIfUnchanged)) return null;
+    return { content: serializeAsJSON(elements, appState, files, "local"), snapshot };
   },
   snapshot: getSnapshot,
   addElements(shapes, follow) {
@@ -71,7 +71,8 @@ const handle: EditorHandle = {
     }
   },
   isInteracting: () => pointerDown,
-  setInteractive(value) {
+  setInteractive(value, visible) {
+    setCanvasVisible(visible);
     if (interactive === value) {
       return;
     }
@@ -181,6 +182,27 @@ function Editor() {
   const [presentation, setPresentation] = useState(editorPresentation);
   const [scene] = useState(() => initial!.content ? parseScene(initial!.content) : null);
   const snapshotTimer = useRef<number | null>(null);
+  const snapshotPending = useRef(false);
+  const lastChange = useRef<{
+    nonce: number | undefined;
+    files: ReturnType<ExcalidrawImperativeAPI["getFiles"]>;
+    background: string;
+    gridSize: number | null;
+    gridStep: number;
+    gridEnabled: boolean;
+  } | null>(null);
+
+  function scheduleSnapshot() {
+    if (!snapshotPending.current || pointerDown || snapshotTimer.current !== null) return;
+    snapshotTimer.current = window.setTimeout(() => {
+      snapshotTimer.current = null;
+      if (pointerDown) return;
+      snapshotPending.current = false;
+      const snapshot = getSnapshot();
+      if (snapshot) bridge!.change(tabId, window, snapshot);
+    }, 100);
+  }
+
   useEffect(() => {
     updateRecent = setRecent;
     updateTheme = setTheme;
@@ -198,7 +220,10 @@ function Editor() {
       }
     };
     const onPointerDown = () => { pointerDown = true; };
-    const onPointerUp = () => { pointerDown = false; };
+    const onPointerUp = () => {
+      pointerDown = false;
+      scheduleSnapshot();
+    };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("pointerup", onPointerUp, true);
@@ -257,23 +282,24 @@ function Editor() {
           files: scene?.files,
           scrollToContent: Boolean(scene?.elements.length),
         }}
-        onChange={(elements, appState, files) => {
+        onChange={(elements, appState, files, nonce?: number) => {
+          // The pinned editor changes its scene nonce for in-place element
+          // edits too. Viewport movement alone only changes appState.
+          const last = lastChange.current;
+          if (nonce !== undefined && last && last.nonce === nonce && last.files === files &&
+              last.background === appState.viewBackgroundColor && last.gridSize === appState.gridSize &&
+              last.gridStep === appState.gridStep && last.gridEnabled === appState.gridModeEnabled) return;
+          lastChange.current = {
+            nonce, files, background: appState.viewBackgroundColor, gridSize: appState.gridSize,
+            gridStep: appState.gridStep, gridEnabled: appState.gridModeEnabled,
+          };
           if (!editorReady) {
             editorReady = true;
             bridge!.change(tabId, window, captureDocument(elements, appState, files));
             return;
           }
-          // Panning and drawing both fire onChange frequently. Batch dirty
-          // checks while save and close still read the live editor directly.
-          if (snapshotTimer.current === null) {
-            snapshotTimer.current = window.setTimeout(() => {
-              snapshotTimer.current = null;
-              const snapshot = getSnapshot();
-              if (snapshot) {
-                bridge!.change(tabId, window, snapshot);
-              }
-            }, 100);
-          }
+          snapshotPending.current = true;
+          scheduleSnapshot();
         }}
         aiEnabled={false}
         autoFocus={false}

@@ -1,7 +1,7 @@
 {
   "name": "drawium",
   "desktopName": "drawium.desktop",
-  "version": "0.3.4",
+  "version": "0.3.6",
   "private": true,
   "type": "module",
   "main": "build/electron/main.cjs",

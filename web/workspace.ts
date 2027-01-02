@@ -203,7 +203,7 @@ export class Workspace {
     }
     for (const tab of this.tabs) {
       if (previous.presentation !== this.presentation) tab.editor?.setPresentation(this.presentation);
-      tab.editor?.setInteractive(tab.id === this.activeId && !this.blocked && !tab.busy && !tab.loading);
+      tab.editor?.setInteractive(tab.id === this.activeId && !this.blocked && !tab.busy && !tab.loading, tab.id === this.activeId);
     }
     for (const listener of this.listeners) {
       listener();
@@ -394,7 +394,7 @@ export class Workspace {
     const previous = this.active;
     this.activeId = id;
     if (previous && previous.id !== id) {
-      previous.editor?.setInteractive(false);
+      previous.editor?.setInteractive(false, false);
       this.refreshSnapshot(previous);
       this.scheduleRecovery(previous);
     }
@@ -558,14 +558,10 @@ export class Workspace {
       this.scheduleRecovery(tab);
       return;
     }
-    const snapshot = tab.editor?.snapshot();
-    if (!snapshot || sameDocument(snapshot, tab.recovered)) {
-      return;
-    }
     const generation = tab.generation;
     tab.writingRecovery = true;
     try {
-      const data = tab.editor?.read();
+      const data = tab.editor?.read(tab.recovered);
       if (!data) {
         return;
       }
@@ -1061,7 +1057,7 @@ export class Workspace {
         return null;
       }
       tab.editor = handle;
-      handle.setInteractive(tab.id === this.activeId && !this.blocked && !tab.busy);
+      handle.setInteractive(tab.id === this.activeId && !this.blocked && !tab.busy, tab.id === this.activeId);
       return { content: tab.content, theme: this.theme, recent: this.recent, presentation: this.presentation };
     },
     change: (id, source, snapshot) => {
